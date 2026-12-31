@@ -1,0 +1,189 @@
+package people
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"fmt"
+	"math/big"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// CodeError says that a code is wrong, and how many tries are left.
+type CodeError struct{ Left int }
+
+func (e *CodeError) Error() string { return fmt.Sprintf("wrong code, %d tries left", e.Left) }
+
+var (
+	ErrCodeDead    = errors.New("the code does not work any more")
+	ErrOwnerExists = errors.New("there is an owner already")
+	ErrNoOwner     = errors.New("there is no owner")
+)
+
+const (
+	codeLetters = "ABCDEFGHJKMNPQRSTUVWXYZ23456789" // without letters that look like others
+	codeSize    = 6
+	codeTries   = 10
+	resetLife   = time.Hour
+)
+
+// NewCode makes the code for the first setup, or for a forgotten password when
+// an owner exists. An older code stops working.
+func (s *Store) NewCode(ctx context.Context) (string, error) {
+	letters := make([]byte, codeSize)
+	for i := range letters {
+		n, _ := rand.Int(rand.Reader, big.NewInt(int64(len(codeLetters))))
+		letters[i] = codeLetters[n.Int64()]
+	}
+	hash, err := s.hash(ctx, string(letters))
+	if err != nil {
+		return "", err
+	}
+	has, err := s.HasOwner(ctx)
+	if err != nil {
+		return "", err
+	}
+	var ends sql.NullInt64 // before the setup a code has no end
+	if has {
+		ends = sql.NullInt64{Int64: s.Now().Add(resetLife).Unix(), Valid: true}
+	}
+	_, err = s.db.ExecContext(ctx, "INSERT OR REPLACE INTO code (id, hash, tries, ends) VALUES (1, ?, ?, ?)", hash, codeTries, ends)
+	return string(letters[:3]) + "-" + string(letters[3:]), err
+}
+
+// plainCode removes what people add when they type a code.
+func plainCode(code string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || unicode.Is(unicode.Dash, r) {
+			return -1
+		}
+		return unicode.ToUpper(r)
+	}, code)
+}
+
+// testCode compares a code with the saved one, and gives the saved hash. It
+// takes one try before it compares, so many requests at the same time do not
+// get more tries. A correct code gets its try back.
+func (s *Store) testCode(ctx context.Context, code string) (hash string, err error) {
+	var left int
+	err = s.db.QueryRowContext(ctx, `UPDATE code SET tries = tries - 1
+		WHERE id = 1 AND tries > 0 AND (ends IS NULL OR ends > ?) RETURNING hash, tries`, s.Now().Unix()).Scan(&hash, &left)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrCodeDead
+	} else if err != nil {
+		return "", err
+	}
+	ok, err := s.matches(ctx, hash, plainCode(code))
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", &CodeError{left}
+	}
+	_, err = s.db.ExecContext(ctx, "UPDATE code SET tries = tries + 1 WHERE hash = ?", hash)
+	return hash, err
+}
+
+// useCode deletes the code. It fails if somebody else used it in the meantime.
+func useCode(ctx context.Context, tx *sql.Tx, hash string) error {
+	r, err := tx.ExecContext(ctx, "DELETE FROM code WHERE hash = ?", hash)
+	if err != nil {
+		return err
+	}
+	if n, err := r.RowsAffected(); err != nil || n == 0 {
+		return errors.Join(ErrCodeDead, err)
+	}
+	return nil
+}
+
+// CheckCode says if this is the code for the first setup.
+func (s *Store) CheckCode(ctx context.Context, code string) error {
+	if has, err := s.HasOwner(ctx); err != nil {
+		return err
+	} else if has {
+		return ErrOwnerExists
+	}
+	_, err := s.testCode(ctx, code)
+	return s.ownerFirst(ctx, err)
+}
+
+// CreateOwner makes the first person. It works one time.
+func (s *Store) CreateOwner(ctx context.Context, code, name, password string) (Person, error) {
+	if err := errors.Join(checkName(name), checkPassword(password)); err != nil {
+		return Person{}, err
+	}
+	if has, err := s.HasOwner(ctx); err != nil {
+		return Person{}, err
+	} else if has {
+		return Person{}, ErrOwnerExists
+	}
+	saved, err := s.testCode(ctx, code)
+	if err != nil {
+		return Person{}, s.ownerFirst(ctx, err)
+	}
+	hash, err := s.hash(ctx, password)
+	if err != nil {
+		return Person{}, err
+	}
+	var p Person
+	err = s.change(ctx, func(tx *sql.Tx) error {
+		if err := useCode(ctx, tx, saved); err != nil {
+			return err
+		}
+		p, err = s.insert(ctx, tx, Owner, name, hash)
+		return err
+	})
+	if err != nil {
+		return Person{}, s.ownerFirst(ctx, err)
+	}
+	return p, nil
+}
+
+// ownerFirst explains why a code is dead: somebody else just finished the setup.
+func (s *Store) ownerFirst(ctx context.Context, err error) error {
+	if errors.Is(err, ErrCodeDead) {
+		if has, _ := s.HasOwner(ctx); has {
+			return ErrOwnerExists
+		}
+	}
+	return err
+}
+
+// ResetOwner gives the owner a new password and signs all their devices out.
+func (s *Store) ResetOwner(ctx context.Context, code, password string) (Person, error) {
+	if err := checkPassword(password); err != nil {
+		return Person{}, err
+	}
+	if has, err := s.HasOwner(ctx); err != nil {
+		return Person{}, err
+	} else if !has {
+		return Person{}, ErrNoOwner
+	}
+	saved, err := s.testCode(ctx, code)
+	if err != nil {
+		return Person{}, err
+	}
+	hash, err := s.hash(ctx, password)
+	if err != nil {
+		return Person{}, err
+	}
+	p := Person{Role: Owner}
+	err = s.change(ctx, func(tx *sql.Tx) error {
+		if err := useCode(ctx, tx, saved); err != nil {
+			return err
+		}
+		err := tx.QueryRowContext(ctx, "UPDATE person SET password = ? WHERE role = 'owner' RETURNING id, name", hash).Scan(&p.ID, &p.Name)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "DELETE FROM session WHERE person = ?", p.ID)
+		return err
+	})
+	if err != nil {
+		return Person{}, err
+	}
+	return p, nil
+}

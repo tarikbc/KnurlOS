@@ -62,6 +62,7 @@ func seen(t *testing.T, s *Store) int64 {
 }
 
 func TestSignInRightAndWrong(t *testing.T) {
+	t.Parallel()
 	s, _ := newStore(t)
 	want := addOwner(t, s, "João", "correct horse")
 	got, err := s.SignIn(t.Context(), "João", "correct horse")
@@ -88,6 +89,7 @@ func TestUnknownNameTakesAsLong(t *testing.T) {
 }
 
 func TestNameIsForgiving(t *testing.T) {
+	t.Parallel()
 	s, _ := newStore(t)
 	p := addOwner(t, s, " João  Silva", "correct horse")
 	if p.Name != "João Silva" {
@@ -99,6 +101,7 @@ func TestNameIsForgiving(t *testing.T) {
 }
 
 func TestPasswordSpacesCount(t *testing.T) {
+	t.Parallel()
 	s, _ := newStore(t)
 	addOwner(t, s, "João", "correct horse ")
 	if _, err := s.SignIn(t.Context(), "João", "correct horse"); !errors.Is(err, ErrWrongSignIn) {
@@ -110,6 +113,7 @@ func TestPasswordSpacesCount(t *testing.T) {
 }
 
 func TestNameAndPasswordLimits(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, password string
 		want           error
@@ -131,6 +135,7 @@ func TestNameAndPasswordLimits(t *testing.T) {
 }
 
 func TestHasOwner(t *testing.T) {
+	t.Parallel()
 	s, _ := newStore(t)
 	if has, err := s.HasOwner(t.Context()); err != nil || has {
 		t.Fatalf("empty: %v, %v", has, err)
@@ -142,6 +147,7 @@ func TestHasOwner(t *testing.T) {
 }
 
 func TestFileIsPrivate(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "panel.db")
 	s, err := Open(path)
 	if err != nil {
@@ -161,6 +167,7 @@ func TestFileIsPrivate(t *testing.T) {
 }
 
 func TestTokenIsNotInTheFile(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "panel.db")
 	s, err := Open(path)
 	if err != nil {
@@ -194,6 +201,7 @@ func TestTokenIsNotInTheFile(t *testing.T) {
 }
 
 func TestSessionEndsAfter30Days(t *testing.T) {
+	t.Parallel()
 	s, c := newStore(t)
 	p := addOwner(t, s, "João", "correct horse")
 	token, _ := s.NewSession(t.Context(), p.ID, "Mac")
@@ -210,6 +218,7 @@ func TestSessionEndsAfter30Days(t *testing.T) {
 }
 
 func TestSessionOfAnotherToken(t *testing.T) {
+	t.Parallel()
 	s, _ := newStore(t)
 	p := addOwner(t, s, "João", "correct horse")
 	a, _ := s.NewSession(t.Context(), p.ID, "Mac")
@@ -234,6 +243,7 @@ func TestSessionOfAnotherToken(t *testing.T) {
 }
 
 func TestOldSessionsLeaveTheFile(t *testing.T) {
+	t.Parallel()
 	s, c := newStore(t)
 	p := addOwner(t, s, "João", "correct horse")
 	s.NewSession(t.Context(), p.ID, "old")
@@ -246,6 +256,7 @@ func TestOldSessionsLeaveTheFile(t *testing.T) {
 }
 
 func TestSeenIsWrittenOncePerHour(t *testing.T) {
+	t.Parallel()
 	s, c := newStore(t)
 	p := addOwner(t, s, "João", "correct horse")
 	token, _ := s.NewSession(t.Context(), p.ID, "Mac")
@@ -267,6 +278,7 @@ func TestSeenIsWrittenOncePerHour(t *testing.T) {
 }
 
 func TestClockGoesBack(t *testing.T) {
+	t.Parallel()
 	s, c := newStore(t)
 	p := addOwner(t, s, "João", "correct horse")
 	token, _ := s.NewSession(t.Context(), p.ID, "Mac")
@@ -282,6 +294,7 @@ func TestClockGoesBack(t *testing.T) {
 }
 
 func TestOldFileIsMigrated(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "panel.db")
 	empty, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -308,6 +321,7 @@ func TestOldFileIsMigrated(t *testing.T) {
 }
 
 func TestSignInStopsWhenTheVisitorLeaves(t *testing.T) {
+	t.Parallel()
 	s, _ := newStore(t)
 	addOwner(t, s, "João", "correct horse")
 	for range cap(s.work) { // both places are taken
@@ -327,6 +341,7 @@ func newLimiter() (*Limiter, *clock) {
 }
 
 func TestLimiter(t *testing.T) {
+	t.Parallel()
 	l, c := newLimiter()
 	a, b := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2")
 	for i := range 5 {
@@ -357,6 +372,7 @@ func TestLimiter(t *testing.T) {
 }
 
 func TestLimiterForgetsAfterAnHour(t *testing.T) {
+	t.Parallel()
 	l, c := newLimiter()
 	a := netip.MustParseAddr("192.0.2.1")
 	for range 4 {
@@ -374,6 +390,7 @@ func TestLimiterForgetsAfterAnHour(t *testing.T) {
 }
 
 func TestLimiterIPv6(t *testing.T) {
+	t.Parallel()
 	l, _ := newLimiter()
 	for _, a := range []string{"fd00::1", "fd00::2", "fd00::3", "fd00::1%eth0", "fd00::ffff:1"} {
 		l.Take(netip.MustParseAddr(a))
@@ -393,6 +410,7 @@ func TestLimiterIPv6(t *testing.T) {
 }
 
 func TestLimiterIsBounded(t *testing.T) {
+	t.Parallel()
 	l, c := newLimiter()
 	first := netip.MustParseAddr("10.0.0.0")
 	a := first
@@ -414,6 +432,7 @@ func TestLimiterIsBounded(t *testing.T) {
 
 // Many tries at the same time must not get more than five comparisons.
 func TestLimiterManyAtOnce(t *testing.T) {
+	t.Parallel()
 	l, _ := newLimiter()
 	a := netip.MustParseAddr("192.0.2.1")
 	var free atomic.Int64
@@ -431,5 +450,67 @@ func TestLimiterManyAtOnce(t *testing.T) {
 	}
 	if free.Load() != 5 {
 		t.Fatalf("%d tries were free", free.Load())
+	}
+}
+
+// Somebody with an account must not get free tries for another account.
+func TestOwnSignInDoesNotForgetWrongTries(t *testing.T) {
+	t.Parallel()
+	l, c := newLimiter()
+	a := netip.MustParseAddr("192.0.2.1")
+	for range 4 {
+		l.Take(a) // wrong
+	}
+	l.Take(a)
+	l.Right(a) // the own account
+	if w := l.Take(a); w != 0 {
+		t.Fatalf("the fifth wrong try waits %v", w)
+	}
+	if w := l.Take(a); w != 30*time.Second {
+		t.Fatalf("after five wrong tries: %v", w)
+	}
+	c.forward(30 * time.Second)
+	l.Take(a)
+	l.Right(a)
+	l.Take(a) // wrong, the sixth
+	if w := l.Take(a); w != time.Minute {
+		t.Fatalf("after six wrong tries: %v", w)
+	}
+}
+
+func TestLimiterKeepsWhoMustWait(t *testing.T) {
+	t.Parallel()
+	l, c := newLimiter()
+	bad := netip.MustParseAddr("192.0.2.1")
+	for range 5 {
+		l.Take(bad)
+	}
+	a := netip.MustParseAddr("10.0.0.0")
+	for range 3000 {
+		l.Take(a)
+		a = a.Next()
+		c.forward(time.Millisecond)
+	}
+	if w := l.Take(bad); w <= 0 {
+		t.Fatal("other addresses pushed it out of the list")
+	}
+}
+
+func TestLimiterFullOfWaiting(t *testing.T) {
+	t.Parallel()
+	l, c := newLimiter()
+	a := netip.MustParseAddr("10.0.0.0")
+	for range 1024 {
+		for range 5 {
+			l.Take(a)
+		}
+		a = a.Next()
+	}
+	if w := l.Take(a); w != 30*time.Second {
+		t.Fatalf("a new address with a full list: %v", w)
+	}
+	c.forward(30 * time.Second)
+	if w := l.Take(a); w != 0 {
+		t.Fatalf("30 seconds later: %v", w)
 	}
 }

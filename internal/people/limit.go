@@ -61,26 +61,39 @@ func (l *Limiter) Take(a netip.Addr) time.Duration {
 	if n := t.wrong - freeTries; n >= 0 {
 		t.next = now.Add(waits[min(n, len(waits)-1)])
 	}
-	if _, known := l.tries[k]; !known && len(l.tries) >= addressesMax {
-		l.dropOldest()
+	if _, known := l.tries[k]; !known && len(l.tries) >= addressesMax && !l.dropOldest(now) {
+		return waits[0]
 	}
 	l.tries[k] = t
 	return 0
 }
 
-// Right forgets the wrong tries of an address.
+// Right gives one try back, because it was correct. The wrong tries before it
+// stay: else a person with an account gets free tries for the account of
+// somebody else.
 func (l *Limiter) Right(a netip.Addr) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.tries, key(a))
+	k := key(a)
+	t := l.tries[k]
+	if t.wrong <= 1 {
+		delete(l.tries, k)
+		return
+	}
+	t.wrong--
+	t.next = time.Time{}
+	l.tries[k] = t
 }
 
-func (l *Limiter) dropOldest() {
+// dropOldest makes one place free, but never the place of an address that must
+// wait now. It says if there was one.
+func (l *Limiter) dropOldest(now time.Time) bool {
 	var oldest netip.Prefix
 	for k, t := range l.tries {
-		if !oldest.IsValid() || t.last.Before(l.tries[oldest].last) {
+		if !t.next.After(now) && (!oldest.IsValid() || t.last.Before(l.tries[oldest].last)) {
 			oldest = k
 		}
 	}
 	delete(l.tries, oldest)
+	return oldest.IsValid()
 }
