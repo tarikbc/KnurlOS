@@ -124,6 +124,7 @@ func wrong(code string) string {
 }
 
 func TestState(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
 	s.send("GET", "/api/state", "").want(t, 200, `{"setup":true}`)
 	s.withOwner()
@@ -134,6 +135,7 @@ func TestState(t *testing.T) {
 }
 
 func TestStateTellsStrangersNothing(t *testing.T) {
+	t.Parallel()
 	s := newServer(t).withOwner()
 	if a := s.send("GET", "/api/state", ""); strings.Contains(a.Body.String(), "João") {
 		t.Fatalf("a stranger reads %s", a.Body)
@@ -141,6 +143,7 @@ func TestStateTellsStrangersNothing(t *testing.T) {
 }
 
 func TestSetupCheck(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
 	code := s.code()
 	s.send("POST", "/api/setup/check", `{"code":"`+code+`"}`).want(t, 204, "").noSession(t)
@@ -156,6 +159,7 @@ func TestSetupCheck(t *testing.T) {
 }
 
 func TestSetup(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
 	code := s.code()
 	send := func(code, name, password string) answer {
@@ -173,11 +177,13 @@ func TestSetup(t *testing.T) {
 }
 
 func TestSetupWithADeadCode(t *testing.T) {
+	t.Parallel()
 	newServer(t).send("POST", "/api/setup", `{"code":"ABC-DEF","name":"João","password":"correct horse"}`).
 		want(t, 410, `{"error":"code_dead"}`)
 }
 
 func TestSignIn(t *testing.T) {
+	t.Parallel()
 	s := newServer(t).withOwner()
 	for _, b := range []string{`{"name":"João","password":"wrong horse"}`, `{"name":"Maria","password":"correct horse"}`, `{}`} {
 		s.send("POST", "/api/signin", b).want(t, 403, `{"error":"signin_wrong"}`).noSession(t)
@@ -187,6 +193,7 @@ func TestSignIn(t *testing.T) {
 }
 
 func TestSignInWaits(t *testing.T) {
+	t.Parallel()
 	s := newServer(t).withOwner()
 	now := time.Now()
 	s.limit.Now = func() time.Time { return now }
@@ -203,6 +210,7 @@ func TestSignInWaits(t *testing.T) {
 }
 
 func TestReset(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
 	s.send("POST", "/api/reset", `{"code":"ABC-DEF","password":"new password"}`).want(t, 409, `{"error":"no_owner"}`)
 	s.withOwner()
@@ -218,6 +226,7 @@ func TestReset(t *testing.T) {
 }
 
 func TestSignOut(t *testing.T) {
+	t.Parallel()
 	s := newServer(t).withOwner()
 	in := s.send("POST", "/api/signin", `{"name":"João","password":"correct horse"}`).session(t)
 	out := s.send("POST", "/api/signout", "", in).want(t, 204, "")
@@ -230,6 +239,7 @@ func TestSignOut(t *testing.T) {
 }
 
 func TestUnknownAddress(t *testing.T) {
+	t.Parallel()
 	s := newServer(t).withOwner()
 	in := s.send("POST", "/api/signin", `{"name":"João","password":"correct horse"}`).session(t)
 	for _, try := range [][2]string{{"GET", "/api/disks"}, {"POST", "/api/state"}, {"GET", "/api/signin"}, {"GET", "/api/"}} {
@@ -239,6 +249,7 @@ func TestUnknownAddress(t *testing.T) {
 }
 
 func TestCookieFlags(t *testing.T) {
+	t.Parallel()
 	s := newServer(t).withOwner()
 	a := s.send("POST", "/api/signin", `{"name":"João","password":"correct horse"}`)
 	a.session(t)
@@ -250,6 +261,7 @@ func TestCookieFlags(t *testing.T) {
 
 // The session gets longer with each use, so the cookie must get longer too.
 func TestCookieIsRenewed(t *testing.T) {
+	t.Parallel()
 	s := newServer(t).withOwner()
 	in := s.send("POST", "/api/signin", `{"name":"João","password":"correct horse"}`).session(t)
 	if again := s.send("GET", "/api/state", "", in).session(t); again != in {
@@ -258,6 +270,7 @@ func TestCookieIsRenewed(t *testing.T) {
 }
 
 func TestOtherPageIsRefused(t *testing.T) {
+	t.Parallel()
 	s := newServer(t).withOwner()
 	in := s.send("POST", "/api/signin", `{"name":"João","password":"correct horse"}`).session(t)
 	for _, h := range []string{"Sec-Fetch-Site: cross-site", "Sec-Fetch-Site: same-site", "Origin: https://nas.local:8096"} {
@@ -269,6 +282,7 @@ func TestOtherPageIsRefused(t *testing.T) {
 }
 
 func TestBadBody(t *testing.T) {
+	t.Parallel()
 	s := newServer(t).withOwner()
 	big := `{"name":"João","password":"` + strings.Repeat("a", 17*1024) + `"}`
 	s.send("POST", "/api/signin", big).want(t, 413, `{"error":"too_large"}`)
@@ -279,6 +293,7 @@ func TestBadBody(t *testing.T) {
 
 // Without the address of the visitor there is no limit, so there is no sign-in.
 func TestNoVisitorAddress(t *testing.T) {
+	t.Parallel()
 	s := newServer(t).withOwner()
 	s.send("POST", "/api/signin", `{"name":"João","password":"correct horse"}`, "X-Forwarded-For: ").want(t, 400, `{"error":"bad_request"}`)
 }
@@ -313,6 +328,7 @@ func TestNothingSecretInTheLog(t *testing.T) {
 }
 
 func TestScreensComeFromTheFiles(t *testing.T) {
+	t.Parallel()
 	s := newServer(t)
 	h := Handler(s.store, s.limit, fstest.MapFS{"index.html": {Data: []byte("<p>hello")}})
 	w := httptest.NewRecorder()
