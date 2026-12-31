@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="res/readme/lockup-dark.webp">
-    <img src="res/readme/lockup-light.webp" width="460" alt="KnurlOS: a black knurled thumbscrew beside the name">
-  </picture>
+  <img src="res/readme/lockup.webp" width="400" alt="KnurlOS: a black knurled thumbscrew and the name on a metal plate">
 </p>
 
 <h3 align="center">A home server that stays yours: Debian, with one good panel for your phone and your computer.</h3>
@@ -15,8 +12,8 @@
 
 <p align="center">
   <a href="https://tarikbc.github.io/KnurlOS/"><img src="https://img.shields.io/badge/Try_the_mockup-in_your_browser-1f7a3a?style=for-the-badge" height="34" alt="Try the mockup in your browser"></a>&nbsp;
-  <a href="#where-it-is-now"><img src="https://img.shields.io/badge/Status-In_design-1a1c1a?style=for-the-badge" height="34" alt="Status: in design"></a>&nbsp;
-  <a href="https://github.com/tarikbc/KnurlOS/issues"><img src="https://img.shields.io/badge/Ideas-Tell_me-1a1c1a?style=for-the-badge" height="34" alt="Tell me your ideas in an issue"></a>
+  <a href="#where-it-is-now"><img src="https://img.shields.io/badge/Status-In_design-3a3e42?style=for-the-badge" height="34" alt="Status: in design"></a>&nbsp;
+  <a href="https://github.com/tarikbc/KnurlOS/issues"><img src="https://img.shields.io/badge/Ideas-Tell_me-3a3e42?style=for-the-badge" height="34" alt="Tell me your ideas in an issue"></a>
 </p>
 
 <p align="center">
@@ -128,7 +125,7 @@ What helps me most now is [an issue](https://github.com/tarikbc/KnurlOS/issues):
 
 ## The name
 
-<img align="right" src="res/readme/screw.webp" width="120" alt="A black knurled thumbscrew">
+<img align="right" src="res/readme/screw.webp" width="130" alt="A black knurled thumbscrew on a metal plate">
 
 A **knurl** is the pattern of small ridges on a metal knob, so your fingers can turn it. The disks in my server are held by black screws with a knurl, and I open them without a tool. That is what I want from the whole system: you can open it with your own hands.
 
