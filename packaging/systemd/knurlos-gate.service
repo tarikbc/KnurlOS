@@ -1,0 +1,52 @@
+# The gate has the network ports and the certificate. It cannot read the data of
+# the panel, and it stays open when the panel has a fault.
+[Unit]
+Description=KnurlOS gate: the way in from the home network
+Documentation=https://github.com/tarikbc/KnurlOS
+After=network.target knurlos-panel.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/knurlos gate
+Slice=knurlos.slice
+# The port of the panel: KNURLOS_PORT=8443
+EnvironmentFile=-/etc/knurlos/gate.env
+Restart=always
+RestartSec=1
+RestartSteps=6
+RestartMaxDelaySec=60
+
+User=knurlos-gate
+# only for the socket of the panel
+SupplementaryGroups=knurlos
+StateDirectory=knurlos-gate
+StateDirectoryMode=0700
+
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+# AF_NETLINK gives the addresses of this server
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

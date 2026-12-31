@@ -1,0 +1,8 @@
+[Unit]
+Description=KnurlOS
+Documentation=https://github.com/tarikbc/KnurlOS
+
+# The panel opens also when an app uses the whole server.
+[Slice]
+CPUWeight=1000
+MemoryMin=80M

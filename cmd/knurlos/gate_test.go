@@ -9,14 +9,12 @@ import (
 
 func TestGatePort(t *testing.T) {
 	for value, want := range map[string]int{"": 443, "8443": 8443, " 8443 ": 8443} {
-		t.Setenv("KNURLOS_PORT", value)
-		if got, err := gatePort(); err != nil || got != want {
+		if got, err := gatePort(value); err != nil || got != want {
 			t.Errorf("%q: %d, %v", value, got, err)
 		}
 	}
 	for _, value := range []string{"x", "0", "-1", "65536", "80"} {
-		t.Setenv("KNURLOS_PORT", value)
-		if _, err := gatePort(); err == nil || !strings.Contains(err.Error(), "KNURLOS_PORT") {
+		if _, err := gatePort(value); err == nil || !strings.Contains(err.Error(), "KNURLOS_PORT") {
 			t.Errorf("%q: %v", value, err)
 		}
 	}

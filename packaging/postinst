@@ -1,0 +1,37 @@
+#!/bin/sh
+set -e
+
+# "configure" is a new installation or an update. The others go back after an
+# update that failed, and need the same steps.
+case "$1" in
+configure | abort-upgrade | abort-deconfigure | abort-remove) ;;
+*) exit 0 ;;
+esac
+
+systemd-sysusers /usr/lib/sysusers.d/knurlos.conf
+
+for unit in knurlos-panel.service knurlos-gate.service; do
+	deb-systemd-helper unmask "$unit" >/dev/null || true
+	# A service that the owner turned off stays off.
+	if deb-systemd-helper --quiet was-enabled "$unit"; then
+		deb-systemd-helper enable "$unit" >/dev/null || true
+	else
+		deb-systemd-helper update-state "$unit" >/dev/null || true
+	fi
+done
+
+if [ -d /run/systemd/system ]; then
+	systemctl --system daemon-reload >/dev/null || true
+	if [ -n "$2" ]; then
+		deb-systemd-invoke restart knurlos-panel.service knurlos-gate.service >/dev/null || true
+	else
+		# If one does not start, the next step says why in plain words.
+		deb-systemd-invoke start knurlos-panel.service knurlos-gate.service >/dev/null 2>&1 || true
+	fi
+fi
+
+if [ "$1" = configure ] && [ -z "$2" ]; then
+	echo
+	/usr/bin/knurlos welcome || true
+	echo
+fi

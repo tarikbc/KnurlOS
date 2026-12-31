@@ -17,6 +17,7 @@ import (
 
 	"github.com/tarikbc/KnurlOS/internal/gate"
 	"github.com/tarikbc/KnurlOS/internal/panel"
+	"github.com/tarikbc/KnurlOS/internal/welcome"
 	"github.com/tarikbc/KnurlOS/words"
 )
 
@@ -28,6 +29,8 @@ const (
 	securePort = 443
 	plainPort  = 80
 )
+
+var gateFile = "/etc/knurlos/gate.env" // systemd gives it to the gate
 
 type mode struct {
 	name, about string
@@ -43,7 +46,7 @@ func modes() []mode {
 		}},
 		{"gate", "open the panel to the home network (systemd starts this)", func(_, errs io.Writer) int {
 			return serve(errs, func(ctx context.Context) error {
-				port, err := gatePort()
+				port, err := gatePort(os.Getenv("KNURLOS_PORT"))
 				if err != nil {
 					return err
 				}
@@ -54,6 +57,7 @@ func modes() []mode {
 			})
 		}},
 		{"code", "make a code for the setup or for a forgotten password", code},
+		{"welcome", "show the address of the panel, and the code for the setup", showWelcome},
 		{"version", "show the version", func(out, _ io.Writer) int {
 			fmt.Fprintln(out, version)
 			return 0
@@ -72,9 +76,9 @@ func serve(errs io.Writer, run func(context.Context) error) int {
 	return 0
 }
 
-// gatePort is 443, or what the owner set in /etc/knurlos/gate.env.
-func gatePort() (int, error) {
-	value := strings.TrimSpace(os.Getenv("KNURLOS_PORT"))
+// gatePort is 443, or the value of KNURLOS_PORT.
+func gatePort(value string) (int, error) {
+	value = strings.TrimSpace(value)
 	if value == "" {
 		return securePort, nil
 	}
@@ -85,24 +89,66 @@ func gatePort() (int, error) {
 	return port, nil
 }
 
-func code(out, errs io.Writer) int {
-	code, owner, err := panel.AskCode(context.Background(), cmp.Or(os.Getenv("RUNTIME_DIRECTORY"), runDir))
+// noCode says why there is no code, and gives the result of the command.
+func noCode(errs io.Writer, command string, err error) int {
 	switch {
 	case errors.Is(err, panel.ErrNotAdmin):
-		fmt.Fprintln(errs, words.T("cli.noadmin"))
-		return 1
+		fmt.Fprintln(errs, words.T("cli.noadmin", "command", "sudo knurlos "+command))
 	case errors.Is(err, panel.ErrNoPanel):
 		fmt.Fprintln(errs, words.T("cli.nopanel"))
-		return 1
-	case err != nil:
+	default:
 		fmt.Fprintln(errs, err)
-		return 1
+	}
+	return 1
+}
+
+func code(out, errs io.Writer) int {
+	code, owner, err := panel.AskCode(context.Background(), cmp.Or(os.Getenv("RUNTIME_DIRECTORY"), runDir))
+	if err != nil {
+		return noCode(errs, "code", err)
 	}
 	fmt.Fprintln(out, words.T("cli.code", "code", code))
 	if owner {
 		fmt.Fprintln(out, words.T("cli.code.reset"))
 	} else {
 		fmt.Fprintln(out, words.T("cli.code.setup"))
+	}
+	return 0
+}
+
+// showWelcome is the end of the installation. The owner can also type it later.
+func showWelcome(out, errs io.Writer) int {
+	ctx := context.Background()
+	code, _, err := panel.AskSetupCode(ctx, cmp.Or(os.Getenv("RUNTIME_DIRECTORY"), runDir))
+	if err != nil {
+		return noCode(errs, "welcome", err)
+	}
+	setting, err := welcome.PortSetting(gateFile)
+	if err != nil {
+		fmt.Fprintln(errs, err)
+		return 1
+	}
+	port, err := gatePort(setting)
+	if err != nil {
+		fmt.Fprintln(errs, err)
+		return 1
+	}
+	problem := ""
+	switch err := welcome.Check(ctx, port); {
+	case errors.Is(err, welcome.ErrPortInUse):
+		problem = welcome.PortInUse(port)
+	case err != nil:
+		fmt.Fprintln(errs, words.T("cli.nogate"))
+		return 1
+	}
+	addrs, err := welcome.HomeAddresses()
+	if err != nil {
+		fmt.Fprintln(errs, err)
+		return 1
+	}
+	fmt.Fprint(out, welcome.Text(addrs, port, code, problem))
+	if problem != "" || len(addrs) == 0 {
+		return 1
 	}
 	return 0
 }
