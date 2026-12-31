@@ -305,13 +305,16 @@ func TestNoConnection(t *testing.T) {
 	guest.see("Cannot reach the server")
 }
 
+// incomplete is a connection that loses one file of the panel.
+var incomplete = command(network.SetBlockedURLs, network.SetBlockedURLsParams{
+	URLPatterns: []*network.BlockPattern{{URLPattern: "https://localhost:*/a/*/signin.js", Block: true}},
+})
+
 // A part of the panel that does not arrive, or a slow network, must not leave
 // an empty page.
 func TestPageIsNeverEmpty(t *testing.T) {
 	t.Parallel()
-	d := newSite(t).withOwner("João").device(command(network.SetBlockedURLs, network.SetBlockedURLsParams{
-		URLPatterns: []*network.BlockPattern{{URLPattern: "https://localhost:*/a/*/signin.js", Block: true}},
-	}))
+	d := newSite(t).withOwner("João").device(incomplete)
 	d.see("Loading. If nothing happens, load this page again.")
 	for range 100 {
 		if ask[string](d, "getComputedStyle(document.querySelector('.loading')).opacity") == "1" {
@@ -540,6 +543,11 @@ func TestSizes(t *testing.T) {
 			s.stopPanel()
 			d.tap("Sign out")
 			d.see("The panel does not answer")
+			return d
+		}},
+		{"loading", func(t *testing.T) *device {
+			d := newSite(t).device(incomplete)
+			d.see("Loading.")
 			return d
 		}},
 	}
