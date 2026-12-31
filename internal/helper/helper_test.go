@@ -299,6 +299,11 @@ func TestEndsWhenIdle(t *testing.T) {
 		t.Errorf("the last question: %+v %v", f, err)
 	}
 	select {
+	case <-ended:
+		t.Error("it ended before the answer")
+	default:
+	}
+	select {
 	case err := <-ended:
 		if err != nil {
 			t.Error(err)
