@@ -341,7 +341,15 @@ func (d *device) fill(label, text string) {
 
 func (d *device) tap(text string) {
 	d.t.Helper()
-	d.do(chromedp.Click(button(text)))
+	d.click(button(text))
+}
+
+// click waits until nothing moves. A person sees that too, and a tap on a key that
+// still comes in goes beside it.
+func (d *device) click(what string) {
+	d.t.Helper()
+	d.rests()
+	d.do(chromedp.Click(what))
 }
 
 func (d *device) keys(all ...string) {

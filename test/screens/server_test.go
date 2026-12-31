@@ -24,8 +24,7 @@ func row(title string) string {
 
 func (d *device) open(title string) {
 	d.t.Helper()
-	d.rests()
-	d.do(chromedp.Click(row(title)))
+	d.click(row(title))
 }
 
 // rests waits until nothing moves, so that a tap does not miss.
@@ -285,7 +284,7 @@ func TestTextsOfAppsAreText(t *testing.T) {
 	d.see(allGood, evil)
 	d.tap("Apps")
 	d.rests()
-	d.do(chromedp.Click(`//button[contains(@class,"row")][contains(., "<img")]`))
+	d.click(`//button[contains(@class,"row")][contains(., "<img")]`)
 	d.see("start " + evil)
 	if got := ask[int](d, "document.querySelectorAll('main img, dialog img').length"); got != 0 {
 		t.Fatal("a name became a part of the page")
@@ -305,7 +304,7 @@ func TestTapOnAnApp(t *testing.T) {
 	if strings.Contains(got, "Syncthing") || strings.Contains(got, "recipes") {
 		t.Errorf("an app with two ports, or one that does not start, opens a page: %s", got)
 	}
-	d.do(chromedp.Click(`//button[contains(@class,"app")][contains(., "Syncthing")]`))
+	d.click(`//button[contains(@class,"app")][contains(., "Syncthing")]`)
 	d.see("8384, 22000", "The panel does not know which one is the page.", "95 MB", "For 4 days")
 	d.wantPlace("#home/app/syncthing")
 }
@@ -328,10 +327,10 @@ func TestBackAndReload(t *testing.T) {
 	d.see(allGood)
 
 	// A finding opens the details in another place. Back goes to that place first.
-	d.do(chromedp.Click(`.bay:nth-child(2)`))
+	d.click(`.bay:nth-child(2)`)
 	d.see("Serial number", "9PX4")
 	d.wantPlace("#home/disk/wd9PX4")
-	d.do(chromedp.Click(`.x`))
+	d.click(`.x`)
 	d.wait("the details stay", noTray)
 	d.see(allGood)
 	d.wantPlace("")
@@ -437,7 +436,7 @@ func TestLessMotionOnHome(t *testing.T) {
 	t.Parallel()
 	d := newSite(t).home(still)
 	d.see(allGood)
-	d.do(chromedp.Click(`.bay`))
+	d.click(`.bay`)
 	d.see("Serial number")
 	if moving := ask[int](d, "document.getAnimations().filter(a => a.effect.getTiming().duration > 1).length"); moving != 0 {
 		t.Errorf("%d things move", moving)
@@ -504,7 +503,7 @@ func TestDisksThatSleep(t *testing.T) {
 	d.open("Disks")
 	d.see("Two copies", "Sleeps")
 	d.notSee("healthy")
-	d.do(chromedp.Click(`.bay`))
+	d.click(`.bay`)
 	d.see("Not read now", "The panel does not wake it only to look.")
 }
 
@@ -565,7 +564,7 @@ func TestOldHealth(t *testing.T) {
 	d.see("The panel cannot see everything", "Not read")
 	d.notSee("°C")
 	d.notSee("ealthy")
-	d.do(chromedp.Click(`.bay`))
+	d.click(`.bay`)
 	d.see("Serial number")
 	d.notSee("Healthy")
 }
@@ -608,7 +607,7 @@ func TestStorageIsGone(t *testing.T) {
 	d.tap("Server")
 	d.open("Disks")
 	d.seeWithin(14*time.Second, "Disk 1", "Not here")
-	d.do(chromedp.Click(`.bay`))
+	d.click(`.bay`)
 	d.see("7KD2", "It is not part of this server any more")
 
 	b := newSite(t).with(aServer(oneDisk))
@@ -647,7 +646,7 @@ func TestApps(t *testing.T) {
 	d.see("Open Immich", "2283", "It wrote nothing yet.")
 	d.js("window.addEventListener('click', e => { window.opens = !e.defaultPrevented; e.preventDefault() })")
 	d.rests()
-	d.do(chromedp.Click(`dialog a.key`))
+	d.click(`dialog a.key`)
 	d.wait("the link in the details does nothing", "window.opens")
 	d.keys(kb.Escape)
 	d.wait("the details stay", noTray)
@@ -706,7 +705,7 @@ func TestAppsOnAComputer(t *testing.T) {
 	d.see(allGood, "nas")
 	d.tap("Apps")
 	d.see("Open Immich", "immich is ready")
-	d.do(chromedp.Click(`//button[contains(@class,"tile")][contains(., "Jellyfin")]`))
+	d.click(`//button[contains(@class,"tile")][contains(., "Jellyfin")]`)
 	d.see("Open Jellyfin", "jellyfin is ready")
 	d.notSee("immich is ready")
 	d.wantPlace("#apps/jellyfin")
