@@ -1,8 +1,10 @@
 package welcome
 
 import (
+	"context"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tarikbc/KnurlOS/internal/gate"
 )
 
 func addrs(all ...string) (list []netip.Addr) {
@@ -101,53 +105,67 @@ func TestNoLineIsLong(t *testing.T) {
 	}
 }
 
-func portOf(t *testing.T, l net.Listener) int {
+// listen opens a port on this computer and gives each connection to serve.
+func listen(t *testing.T, serve func(net.Conn)) (port int) {
 	t.Helper()
-	t.Cleanup(func() { l.Close() })
-	return l.Addr().(*net.TCPAddr).Port
-}
-
-func TestGateAnswers(t *testing.T) {
-	server := func(status int, body string) int {
-		s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/api/state" {
-				t.Errorf("asked for %s", r.URL)
-			}
-			w.WriteHeader(status)
-			io.WriteString(w, body)
-		}))
-		s.Config.ErrorLog = nil
-		t.Cleanup(s.Close)
-		return portOf(t, s.Listener)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	closed, _ := net.Listen("tcp", "127.0.0.1:0")
-	free := portOf(t, closed)
-	closed.Close()
-	other, _ := net.Listen("tcp", "127.0.0.1:0")
+	t.Cleanup(func() { l.Close() })
 	go func() {
 		for {
-			c, err := other.Accept()
+			c, err := l.Accept()
 			if err != nil {
 				return
 			}
-			io.WriteString(c, "SSH-2.0-OpenSSH\r\n")
+			serve(c)
 			c.Close()
 		}
 	}()
-	for name, c := range map[string]struct {
-		port int
-		want error
-	}{
-		"setup":                   {server(200, `{"setup":true}`), nil},
-		"an owner":                {server(200, `{"setup":false,"person":null}`), nil},
-		"the panel restarts":      {server(502, `{"error":"panel_down"}`), nil},
-		"another web server":      {server(404, `not found`), ErrPortInUse},
-		"another API":             {server(200, `{"name":"x"}`), ErrPortInUse},
-		"another kind of service": {portOf(t, other), ErrPortInUse},
-		"nobody":                  {free, ErrNoGate},
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func TestCheck(t *testing.T) {
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+	state := t.TempDir()
+	if err := check(t.Context(), port, state, 1); !errors.Is(err, ErrNoGate) {
+		t.Errorf("nobody has the port: %v", err)
+	}
+
+	ctx, stop := context.WithCancel(t.Context())
+	ended := make(chan error, 1)
+	go func() { ended <- gate.Run(ctx, gate.Config{StateDir: state, PanelSocket: "/no/socket", Port: port}) }()
+	defer func() {
+		stop()
+		if err := <-ended; err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := check(t.Context(), port, state, 10); err != nil {
+		t.Errorf("our gate: %v", err)
+	}
+
+	// A program that answers as the gate does must not get the code of the owner.
+	double := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"setup":true,"person":null}`)
+	}))
+	double.Config.ErrorLog = log.New(io.Discard, "", 0)
+	double.StartTLS()
+	defer double.Close()
+	for name, port := range map[string]int{
+		"a double of the gate":    double.Listener.Addr().(*net.TCPAddr).Port,
+		"another kind of service": listen(t, func(c net.Conn) { io.WriteString(c, "SSH-2.0-OpenSSH\r\n") }),
 	} {
-		if err := check(t.Context(), c.port, 1); !errors.Is(err, c.want) {
-			t.Errorf("%s: %v, want %v", name, err, c.want)
+		for where, state := range map[string]string{"with": state, "without": t.TempDir()} {
+			if err := check(t.Context(), port, state, 1); !errors.Is(err, ErrPortInUse) {
+				t.Errorf("%s, %s a certificate of the gate: %v", name, where, err)
+			}
 		}
 	}
 }

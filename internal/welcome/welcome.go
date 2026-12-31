@@ -3,16 +3,17 @@
 package welcome
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net"
-	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -109,45 +110,45 @@ func wrap(text string) string {
 	return b.String() + line + "\n"
 }
 
-// Check asks the port of the gate who is there. It waits a few seconds for a
-// gate that has just started.
-func Check(ctx context.Context, port int) error { return check(ctx, port, 10) }
+// Check makes sure that our gate has the port, before the owner sees a code and
+// an address to type it in. state is the folder with the certificate of the
+// gate. Check waits a few seconds for a gate that has just started.
+func Check(ctx context.Context, port int, state string) error { return check(ctx, port, state, 10) }
 
-func check(ctx context.Context, port, tries int) (err error) {
-	client := &http.Client{
-		Timeout: 5 * time.Second,
-		// The certificate is our own, and this never leaves the server.
-		Transport: &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
-	}
+func check(ctx context.Context, port int, state string, tries int) (err error) {
 	for i := range tries {
 		if i > 0 {
 			time.Sleep(400 * time.Millisecond)
 		}
-		if err = ask(ctx, client, port); !errors.Is(err, ErrNoGate) {
+		if err = meet(ctx, port, state); !errors.Is(err, ErrNoGate) {
 			return err
 		}
 	}
 	return err
 }
 
-func ask(ctx context.Context, client *http.Client, port int) error {
-	host := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	r, err := http.NewRequestWithContext(ctx, "GET", "https://"+host+"/api/state", nil)
-	if err != nil {
-		return err
-	}
-	a, err := client.Do(r)
+func meet(ctx context.Context, port int, state string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	// Our certificate is not signed by others, so we compare it with the file.
+	// The handshake proves that the other side has the key of it.
+	d := tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true}}
+	c, err := d.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if errors.Is(err, syscall.ECONNREFUSED) {
 		return ErrNoGate
 	} else if err != nil {
 		return ErrPortInUse
 	}
-	defer a.Body.Close()
-	var answer struct {
-		Setup *bool
-		Error string
+	defer c.Close()
+	b, err := os.ReadFile(filepath.Join(state, "cert.pem"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return ErrPortInUse // our gate never had a visitor
+	} else if err != nil {
+		return err
 	}
-	if json.NewDecoder(http.MaxBytesReader(nil, a.Body, 4096)).Decode(&answer) != nil || answer.Setup == nil && answer.Error != "panel_down" {
+	own, _ := pem.Decode(b)
+	shown := c.(*tls.Conn).ConnectionState().PeerCertificates
+	if own == nil || len(shown) == 0 || !bytes.Equal(own.Bytes, shown[0].Raw) {
 		return ErrPortInUse
 	}
 	return nil

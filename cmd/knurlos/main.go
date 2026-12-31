@@ -30,7 +30,10 @@ const (
 	plainPort  = 80
 )
 
-var gateFile = "/etc/knurlos/gate.env" // systemd gives it to the gate
+var (
+	gateFile  = "/etc/knurlos/gate.env" // systemd gives it to the gate
+	gateState = "/var/lib/knurlos-gate"
+)
 
 type mode struct {
 	name, about string
@@ -134,11 +137,14 @@ func showWelcome(out, errs io.Writer) int {
 		return 1
 	}
 	problem := ""
-	switch err := welcome.Check(ctx, port); {
+	switch err := welcome.Check(ctx, port, gateState); {
 	case errors.Is(err, welcome.ErrPortInUse):
 		problem = welcome.PortInUse(port)
-	case err != nil:
+	case errors.Is(err, welcome.ErrNoGate):
 		fmt.Fprintln(errs, words.T("cli.nogate"))
+		return 1
+	case err != nil:
+		fmt.Fprintln(errs, err)
 		return 1
 	}
 	addrs, err := welcome.HomeAddresses()

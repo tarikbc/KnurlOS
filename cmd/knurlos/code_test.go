@@ -121,9 +121,10 @@ func TestCodeCommandWithoutRights(t *testing.T) {
 }
 
 func TestWelcome(t *testing.T) {
-	old := gateFile
-	gateFile = filepath.Join(t.TempDir(), "gate.env")
-	defer func() { gateFile = old }()
+	file, state := gateFile, gateState
+	gateState = t.TempDir()
+	gateFile = filepath.Join(gateState, "gate.env")
+	defer func() { gateFile, gateState = file, state }()
 
 	t.Setenv("RUNTIME_DIRECTORY", t.TempDir())
 	if code, out, errs := run(t, "welcome"); code != 1 || out != "" || errs != "The panel does not run. Type systemctl status knurlos-panel to see why.\n" {
