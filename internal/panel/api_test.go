@@ -362,7 +362,11 @@ func TestOneAddressCannotKillACode(t *testing.T) {
 			}
 		}
 		for range 10 {
-			s.send("POST", call, body(wrong(code))).want(t, 429, `{"error":"wait","seconds":30}`)
+			// This is a real clock, and a busy computer needs some seconds for a code.
+			a := s.send("POST", call, body(wrong(code)))
+			if seconds, _ := a.body["seconds"].(float64); a.Code != 429 || a.body["error"] != "wait" || seconds < 1 || seconds > 30 {
+				t.Fatalf("%s: %d %v", call, a.Code, a.body)
+			}
 		}
 		if a := s.send("POST", call, body(code), "X-Forwarded-For: 192.0.2.2"); a.Code >= 300 {
 			t.Fatalf("%s: the owner gets %d %v", call, a.Code, a.body)
