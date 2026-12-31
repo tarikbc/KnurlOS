@@ -73,14 +73,16 @@ func (s *Store) testCode(ctx context.Context, code string) (hash string, err err
 		return "", err
 	}
 	ok, err := s.matches(ctx, hash, plainCode(code))
-	if err != nil {
-		return "", err
-	}
-	if !ok {
+	if err == nil && !ok {
 		return "", &CodeError{left}
 	}
-	_, err = s.db.ExecContext(ctx, "UPDATE code SET tries = tries + 1 WHERE hash = ?", hash)
-	return hash, err
+	// The code is correct, or nobody compared it because the visitor hung up.
+	// The visitor can also hang up now, and the try must still come back.
+	_, back := s.db.ExecContext(context.WithoutCancel(ctx), "UPDATE code SET tries = tries + 1 WHERE hash = ?", hash)
+	if err = errors.Join(err, back); err != nil {
+		return "", err
+	}
+	return hash, nil
 }
 
 // useCode deletes the code. It fails if somebody else used it in the meantime.
