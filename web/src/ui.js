@@ -2,8 +2,9 @@
 import words from './words.js'
 
 // t gives a text in the language of the panel. {name} becomes values.name.
+// One thing can have other words than many: "job.files.one".
 export const t = (key, values = {}) =>
-  (words[key] ?? key).replace(/\{(\w+)\}/g, (all, name) => values[name] ?? all)
+  ((values.n == 1 && words[`${key}.one`]) || (words[key] ?? key)).replace(/\{(\w+)\}/g, (all, name) => values[name] ?? all)
 
 // h makes an element. A child that is a string is always text, never HTML.
 export function h(tag, props = {}, ...children) {
@@ -12,13 +13,13 @@ export function h(tag, props = {}, ...children) {
     if (name in e) e[name] = value
     else e.setAttribute(name, value)
   }
-  e.append(...children.flat().filter(c => c != null && c !== false))
+  e.append(...children.flat(Infinity).filter(c => c != null && c !== false))
   return e
 }
 
 /* ---------- Motion ---------- */
 
-const still = matchMedia('(prefers-reduced-motion: reduce)')
+export const still = matchMedia('(prefers-reduced-motion: reduce)')
 
 export const wait = ms => new Promise(done => setTimeout(done, still.matches ? 0 : ms))
 
@@ -57,7 +58,7 @@ export function spring({from, to, v = 0, k = 170, z = 1, on}) {
 
 /* ---------- Pictures. These texts are ours, so they can be HTML. ---------- */
 
-function picture(html) {
+export function picture(html) {
   const e = document.createElement('template')
   e.innerHTML = html
   return e.content.firstElementChild
@@ -78,7 +79,7 @@ export function knob(teeth = 26) {
   return picture(`<span class="knob" aria-hidden="true"><svg class="turn" viewBox="0 0 100 100"><circle class="k-rim" cx="50" cy="50" r="50"/><path class="k-teeth" d="${knurl}"/><circle cx="50" cy="50" r="37.5" fill="url(#kface)"/><path class="k-cross2" d="M50 37.5v28M37.5 51.5h28"/><path class="k-cross" d="M50 37v26M37 50h26"/></svg><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="45.5" fill="none" stroke="url(#klit)" stroke-width="9"/><circle class="k-ring" cx="50" cy="50" r="37.5"/><circle cx="50" cy="50" r="37" fill="url(#kspec)"/></svg></span>`)
 }
 
-const turn = (knob, angle) => knob.querySelector('.turn').style.transform = `rotate(${angle.toFixed(3)}rad)`
+export const turn = (knob, angle) => knob.querySelector('.turn').style.transform = `rotate(${angle.toFixed(3)}rad)`
 
 export const led = (state = '') => h('i', {class: `led ${state}`, 'aria-hidden': 'true'})
 
@@ -114,14 +115,14 @@ export function steps(n, all) {
 
 /* ---------- A screen ---------- */
 
-const wide = matchMedia('(min-width: 860px)')
+export const wide = matchMedia('(min-width: 860px)')
 
 // show puts a screen in place of the one before. The focus goes to the title, so
 // a screen reader reads it. On a computer it goes to the first field. On a phone
 // it does not, because the keyboard would cover half of the screen.
 export function show({top, title, lead, light, extra, body}, way = '') {
   const name = h('h1', {tabIndex: -1}, title)
-  document.querySelector('#app').replaceChildren(h('div', {class: `page ${way}`},
+  document.querySelector('#app').replaceChildren(h('main', {class: `page ${way}`},
     h('header', {}, top, name, lead && h('p', {class: 'lead'}, light && led(light), h('span', {}, lead)), extra),
     body))
   document.title = `${title} | KnurlOS`

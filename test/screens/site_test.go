@@ -4,6 +4,7 @@ package screens
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -23,6 +24,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/tarikbc/KnurlOS/internal/gate"
+	"github.com/tarikbc/KnurlOS/internal/helper"
 	"github.com/tarikbc/KnurlOS/internal/look"
 	"github.com/tarikbc/KnurlOS/internal/panel"
 	"github.com/tarikbc/KnurlOS/internal/people"
@@ -60,8 +62,11 @@ type site struct {
 	limit  *people.Limiter
 	later  atomic.Int64 // seconds that the clock of the limiter is ahead
 	setups atomic.Int64 // requests for a new owner
+	looks  atomic.Int64 // questions about the server
 	server *http.Server
 	facts  atomic.Pointer[look.Facts]
+	lines  sync.Map     // the last lines, by "app:" or "job:" and the ID
+	slow   atomic.Int64 // milliseconds that the helper needs
 }
 
 func newSite(t *testing.T) *site {
@@ -72,6 +77,7 @@ func newSite(t *testing.T) *site {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	s := &site{t: t, socket: filepath.Join(dir, "panel.sock"), limit: people.NewLimiter()}
+	s.with(aServer())
 	s.limit.Now = func() time.Time { return time.Now().Add(time.Duration(s.later.Load()) * time.Second) }
 	if s.store, err = people.Open(filepath.Join(dir, "panel.db")); err != nil {
 		t.Fatal(err)
@@ -112,10 +118,13 @@ func (s *site) startPanel() {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	h := panel.Handler(s.store, s.limit, panel.Source{Look: s.look}, web.Files())
+	h := panel.Handler(s.store, s.limit, panel.Source{Look: s.look, Log: s.log}, web.Files())
 	s.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/setup" {
 			s.setups.Add(1)
+		}
+		if r.URL.Path == "/api/server" {
+			s.looks.Add(1)
 		}
 		h.ServeHTTP(w, r)
 	})}
@@ -127,10 +136,38 @@ func (s *site) stopPanel() { s.server.Close() }
 
 // look gives the facts that the test wants, or no answer from the helper.
 func (s *site) look(context.Context) (look.Facts, error) {
-	if f := s.facts.Load(); f != nil {
-		return *f, nil
+	time.Sleep(time.Duration(s.slow.Load()) * time.Millisecond)
+	f := s.facts.Load()
+	if f == nil {
+		return look.Facts{}, errors.New("this server has no helper")
 	}
-	return look.Facts{}, errors.New("this server has no helper")
+	// The panel writes the names of the disks into its own copy, as with the real helper.
+	b, err := json.Marshal(f)
+	var own look.Facts
+	return own, errors.Join(err, json.Unmarshal(b, &own))
+}
+
+func (s *site) log(_ context.Context, kind, id string) ([]string, error) {
+	lines, ok := s.lines.Load(kind + ":" + id)
+	if !ok {
+		return nil, helper.ErrUnknown
+	}
+	return lines.([]string), nil
+}
+
+// with shows this server from now on.
+func (s *site) with(f *look.Facts) *site {
+	s.facts.Store(f)
+	return s
+}
+
+// home gives a device where the owner is signed in.
+func (s *site) home(steps ...step) *device {
+	s.t.Helper()
+	s.withOwner("Alex")
+	d := s.device(steps...)
+	d.signIn("Alex", "correct horse")
+	return d
 }
 
 func (s *site) code() string {
@@ -153,7 +190,8 @@ func (s *site) withOwner(name string) *site {
 // device is one phone or computer, with its own cookies.
 type device struct {
 	context.Context
-	t *testing.T
+	t   *testing.T
+	url string
 
 	mu     sync.Mutex
 	faults []string
@@ -188,12 +226,12 @@ func (s *site) device(steps ...step) *device {
 	s.t.Helper()
 	tab, end := chromedp.NewContext(chrome, chromedp.WithNewBrowserContext())
 	s.t.Cleanup(end)
-	d := &device{t: s.t}
+	d := &device{t: s.t, url: s.url}
 	if err := chromedp.Listen(tab, d.listen); err != nil {
 		s.t.Fatal(err)
 	}
 	var stop context.CancelFunc
-	d.Context, stop = context.WithTimeout(tab, 50*time.Second)
+	d.Context, stop = context.WithTimeout(tab, 100*time.Second)
 	s.t.Cleanup(stop)
 	s.t.Cleanup(func() {
 		d.mu.Lock()
@@ -214,7 +252,11 @@ func (d *device) listen(e any) {
 	defer d.mu.Unlock()
 	switch e := e.(type) {
 	case *runtime.EventExceptionThrown:
-		d.faults = append(d.faults, fmt.Sprintf("%+v", e.ExceptionDetails))
+		text := e.ExceptionDetails.Text
+		if e.ExceptionDetails.Exception != nil {
+			text = e.ExceptionDetails.Exception.Description
+		}
+		d.faults = append(d.faults, text)
 	case *runtime.EventConsoleAPICalled:
 		d.faults = append(d.faults, fmt.Sprint(e.Type, " ", e.Args))
 	case *log.EventEntryAdded:
@@ -227,7 +269,9 @@ func (d *device) listen(e any) {
 
 func (d *device) do(steps ...step) {
 	d.t.Helper()
-	if err := chromedp.Do(d, steps...); err != nil {
+	ctx, stop := context.WithTimeout(d, 15*time.Second)
+	defer stop()
+	if err := chromedp.Do(ctx, steps...); err != nil {
 		d.t.Fatalf("%v\nscreen: %s", err, d.text())
 	}
 }
@@ -255,8 +299,13 @@ func (d *device) text() string {
 // see waits until all texts are on the screen.
 func (d *device) see(texts ...string) {
 	d.t.Helper()
+	d.seeWithin(6*time.Second, texts...)
+}
+
+func (d *device) seeWithin(limit time.Duration, texts ...string) {
+	d.t.Helper()
 	var now string
-	for end := time.Now().Add(6 * time.Second); time.Now().Before(end); time.Sleep(25 * time.Millisecond) {
+	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(25 * time.Millisecond) {
 		now = d.text()
 		missing := false
 		for _, text := range texts {

@@ -7,8 +7,8 @@ const sameForm = (_, value) => typeof value == 'string' ? value.normalize('NFC')
 
 // call asks the panel. With a body it is a POST. It never throws: without a
 // connection the status is 0.
-export async function call(path, body) {
-  const options = {cache: 'no-store', signal: AbortSignal.timeout(patience)}
+export async function call(path, body, limit = patience) {
+  const options = {cache: 'no-store', signal: AbortSignal.timeout(limit)}
   if (body) {
     options.method = 'POST'
     options.headers = {'Content-Type': 'application/json'}

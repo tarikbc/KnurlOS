@@ -1,8 +1,9 @@
 // The start of the panel. It asks the server who is there and shows the screen for it.
 import {call} from './api.js'
 import {lost, problem} from './form.js'
+import * as frame from './frame.js'
 import {codeScreen, youScreen} from './setup.js'
-import {forgotScreen, helloScreen, lostScreen, signInScreen} from './signin.js'
+import {forgotScreen, lostScreen, signInScreen} from './signin.js'
 import {t} from './ui.js'
 
 let state = null    // the last answer of the server: {setup: true}, {person: {name, role}} or {person: null}
@@ -16,11 +17,12 @@ const same = (a, b) => a && !a.setup == !b.setup && a.person?.name == b.person?.
 function draw(way = '', extra) {
   const view = history.state?.view
   isLost = false
+  if (state.person) return frame.enter(state.person, panel)
+  frame.leave()
   if (state.setup) {
     if (view == 'you' && panel.code) youScreen(panel, way)
     else codeScreen(panel, way, extra)
-  } else if (state.person) helloScreen(panel, way, state.person)
-  else if (view == 'forgot') forgotScreen(panel, way)
+  } else if (view == 'forgot') forgotScreen(panel, way)
   else signInScreen(panel, way, extra)
 }
 
@@ -48,6 +50,15 @@ const panel = {
     draw(way, extra)
   },
 
+  async signOut() {
+    const answer = await call('/api/signout', {})
+    if (!answer.ok) return problem(answer)
+    panel.enter({person: null}, 'backward')
+  },
+
+  // out: this session ended on another device.
+  out: () => panel.enter({person: null}, 'backward'),
+
   // hasOwner: another device was faster in the setup.
   hasOwner() {
     panel.enter({person: null}, 'forward', t('setup.owner_exists'))
@@ -65,7 +76,7 @@ const panel = {
     if (before != changes) return
     if (!answer.ok) {
       // A person who types keeps the form. It shows the problem when they send it.
-      if (!state || state.person || isLost) panel.fail(answer)
+      if (!state || isLost) panel.fail(answer)
     } else if (isLost || !same(state, answer.data)) {
       state = answer.data
       draw()
@@ -79,8 +90,10 @@ addEventListener('popstate', () => {
   if (state && !isLost) draw('backward', bad)
 })
 // The page was away: the phone was locked, or it comes back with the back key.
-document.addEventListener('visibilitychange', () => document.visibilityState == 'visible' && panel.refresh())
-addEventListener('pageshow', event => event.persisted && panel.refresh())
+// With a person inside, the frame asks by itself.
+const again = () => !state?.person && panel.refresh()
+document.addEventListener('visibilitychange', () => document.visibilityState == 'visible' && again())
+addEventListener('pageshow', event => event.persisted && again())
 addEventListener('online', () => isLost && panel.refresh())
 
 // After a reload the code is gone, so the setup starts at its first screen.

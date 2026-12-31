@@ -17,8 +17,8 @@ func TestTReplacesValues(t *testing.T) {
 
 // A value from a person must stay as it is, also if it looks like a place for another value.
 func TestTDoesNotReplaceInsideValues(t *testing.T) {
-	want := "Hello, {name}{time}"
-	if got := words.T("in.title", "name", "{name}{time}", "time", "x"); got != want {
+	want := "{all} of 2"
+	if got := words.T("setup.step", "n", "{all}", "all", "2"); got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }

@@ -40,6 +40,7 @@ export const link = (text, onclick) => h('button', {type: 'button', class: 'link
 export const back = onclick => h('button', {type: 'button', class: 'link back', onclick}, arrow(), t('key.back'))
 
 const problems = {
+  helper_down: {text: t('error.helper_down')},
   signin_wrong: {field: 'password', text: t('signin.wrong')},
   code_dead: {field: 'code', text: t('setup.code.dead')},
   name_missing: {field: 'name', text: t('setup.you.noname')},
@@ -49,9 +50,9 @@ const problems = {
 }
 
 // lost tells why there is no answer from the panel, or nothing if there is one.
-export function lost({status}) {
+export function lost({status, data}) {
   if (status == 0) return {title: t('offline.title'), lead: t('offline.lead')}
-  if (status >= 502) return {title: t('gate.down.title'), lead: t('gate.down.lead')}
+  if (status >= 502 && data.error != 'helper_down') return {title: t('gate.down.title'), lead: t('gate.down.lead')}
 }
 
 // problem gives the words for an answer that is not good, and the field to go to.
@@ -63,11 +64,7 @@ export function problem(answer) {
   return problems[data.error] ?? {text: t('error.other')}
 }
 
-function time(seconds) {
-  if (seconds == 1) return t('time.second')
-  if (seconds < 60) return t('time.seconds', {n: seconds})
-  return seconds == 60 ? t('time.minute') : t('time.minutes', {n: Math.ceil(seconds / 60)})
-}
+const time = seconds => seconds < 60 ? t('time.seconds', {n: seconds}) : t('time.minutes', {n: Math.ceil(seconds / 60)})
 
 // form shows the parts, one line for a problem, and the key. send gets the typed
 // values and gives a problem back, or nothing when all is well. While it works,
@@ -77,6 +74,7 @@ export function form(key, parts, send, below = []) {
   const button = h('button', {class: 'key'}, key)
   const e = h('form', {class: 'form', noValidate: true}, parts, line, h('div', {class: 'keys'}, button), below)
   let busy = false
+  e.take = () => {} // a new answer of the server does not take away what a person types
 
   const rest = yes => {
     busy = yes
