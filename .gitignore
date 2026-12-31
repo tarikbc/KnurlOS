@@ -6,3 +6,5 @@ node_modules/
 *.log
 .env
 .env.*
+/web/dist/*
+!/web/dist/.gitkeep
