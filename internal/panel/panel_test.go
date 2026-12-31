@@ -70,6 +70,20 @@ func (r *running) wait(t *testing.T) error {
 	}
 }
 
+// setup makes the owner, as the screens do it.
+func (r *running) setup(t *testing.T, code string) int {
+	t.Helper()
+	body := fmt.Sprintf(`{"code":%q,"name":"João","password":"correct horse"}`, code)
+	q, _ := http.NewRequest("POST", "http://panel/api/setup", strings.NewReader(body))
+	q.Header.Set("X-Forwarded-For", "192.0.2.1") // as the gate does it
+	a, err := r.client("panel.sock").Do(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Body.Close()
+	return a.StatusCode
+}
+
 func TestSocketRights(t *testing.T) {
 	r := start(t)
 	for name, want := range map[string]os.FileMode{"panel.sock": 0o660, "control.sock": 0o600} {
@@ -86,12 +100,8 @@ func TestAskCode(t *testing.T) {
 	if err != nil || owner || len(code) != 7 {
 		t.Fatalf("%q, %v, %v", code, owner, err)
 	}
-	body := fmt.Sprintf(`{"code":%q,"name":"João","password":"correct horse"}`, code)
-	q, _ := http.NewRequest("POST", "http://panel/api/setup", strings.NewReader(body))
-	q.Header.Set("X-Forwarded-For", "192.0.2.1") // as the gate does it
-	a, err := r.client("panel.sock").Do(q)
-	if err != nil || a.StatusCode != 201 {
-		t.Fatalf("%v, %v", a, err)
+	if s := r.setup(t, code); s != 201 {
+		t.Fatalf("setup: %d", s)
 	}
 	if _, owner, err = AskCode(t.Context(), r.run); err != nil || !owner {
 		t.Fatalf("with an owner: %v, %v", owner, err)
@@ -106,6 +116,21 @@ func TestTheGateCannotMakeCodes(t *testing.T) {
 	}
 	if b, _ := io.ReadAll(a.Body); a.StatusCode == 200 || strings.Contains(string(b), "code\":") {
 		t.Fatalf("%d %s", a.StatusCode, b)
+	}
+}
+
+// The installer and `knurlos welcome` must not make a code that signs an owner out.
+func TestAskSetupCode(t *testing.T) {
+	r := start(t)
+	code, owner, err := AskSetupCode(t.Context(), r.run)
+	if err != nil || owner || len(code) != 7 {
+		t.Fatalf("%q, %v, %v", code, owner, err)
+	}
+	if s := r.setup(t, code); s != 201 {
+		t.Fatalf("setup: %d", s)
+	}
+	if code, owner, err = AskSetupCode(t.Context(), r.run); err != nil || !owner || code != "" {
+		t.Fatalf("with an owner: %q, %v, %v", code, owner, err)
 	}
 }
 

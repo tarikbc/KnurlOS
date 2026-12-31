@@ -5,14 +5,14 @@
 <h3 align="center">A home server that stays yours: Debian, with one good panel for your phone and your computer.</h3>
 
 <p align="center">
-  <b>I am designing it now. There is nothing to install yet.</b><br>
+  <b>I am building it now. There is nothing to install yet.</b><br>
   But the screens are drawn, and you can use them in your browser.<br>
   Your files, your apps, your disks and your backups, on a small computer in your home.
 </p>
 
 <p align="center">
   <a href="https://tarikbc.github.io/KnurlOS/"><img src="https://img.shields.io/badge/Try_the_mockup-in_your_browser-1f7a3a?style=for-the-badge" height="34" alt="Try the mockup in your browser"></a>&nbsp;
-  <a href="#where-it-is-now"><img src="https://img.shields.io/badge/Status-In_design-3a3e42?style=for-the-badge" height="34" alt="Status: in design"></a>&nbsp;
+  <a href="#where-it-is-now"><img src="https://img.shields.io/badge/Status-Being_built-3a3e42?style=for-the-badge" height="34" alt="Status: being built"></a>&nbsp;
   <a href="https://github.com/tarikbc/KnurlOS/issues"><img src="https://img.shields.io/badge/Ideas-Tell_me-3a3e42?style=for-the-badge" height="34" alt="Tell me your ideas in an issue"></a>
 </p>
 
@@ -108,7 +108,7 @@ Debian 13 on a 64-bit PC with 2 GB of memory or more, and a disk for your files.
 
 ## Where it is now
 
-The design is done and the first screens are drawn. Next comes the code, in this order. Each part ends with something that a person can use.
+The design is done, and I am writing the code now, in this order. Each part ends with something that a person can use.
 
 | | Part | Done when |
 |---|---|---|

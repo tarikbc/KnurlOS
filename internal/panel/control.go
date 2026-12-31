@@ -30,24 +30,44 @@ type codeAnswer struct {
 // control answers the command line on the server. Only root can reach it.
 func control(s *people.Store) http.Handler {
 	calls := http.NewServeMux()
-	calls.HandleFunc("POST /code", func(w http.ResponseWriter, r *http.Request) {
-		code, err := s.NewCode(r.Context())
-		if err == nil {
-			var has bool
-			if has, err = s.HasOwner(r.Context()); err == nil {
-				send(w, http.StatusOK, codeAnswer{code, has})
-				return
+	// always is false for a code that is only for the setup.
+	give := func(w http.ResponseWriter, r *http.Request, always bool) error {
+		has, err := s.HasOwner(r.Context())
+		if err != nil {
+			return err
+		}
+		answer := codeAnswer{Owner: has}
+		if always || !has {
+			if answer.Code, err = s.NewCode(r.Context()); err != nil {
+				return err
 			}
 		}
-		slog.Error("no new code", "error", err)
-		send(w, http.StatusInternalServerError, failure{Error: "internal"})
-	})
+		send(w, http.StatusOK, answer)
+		return nil
+	}
+	for path, always := range map[string]bool{"/code": true, "/setup-code": false} {
+		calls.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
+			if err := give(w, r, always); err != nil {
+				slog.Error("no new code", "error", err)
+				send(w, http.StatusInternalServerError, failure{Error: "internal"})
+			}
+		})
+	}
 	return calls
 }
 
 // AskCode asks the running panel for a new code. It also says if an owner
 // exists.
 func AskCode(ctx context.Context, runDir string) (code string, owner bool, err error) {
+	return ask(ctx, runDir, "/code")
+}
+
+// AskSetupCode is the same, but it gives no code if an owner exists.
+func AskSetupCode(ctx context.Context, runDir string) (code string, owner bool, err error) {
+	return ask(ctx, runDir, "/setup-code")
+}
+
+func ask(ctx context.Context, runDir, path string) (code string, owner bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	client := &http.Client{Transport: &http.Transport{
@@ -56,7 +76,7 @@ func AskCode(ctx context.Context, runDir string) (code string, owner bool, err e
 			return new(net.Dialer).DialContext(ctx, "unix", filepath.Join(runDir, controlSocket))
 		},
 	}}
-	r, err := http.NewRequestWithContext(ctx, "POST", "http://panel/code", nil)
+	r, err := http.NewRequestWithContext(ctx, "POST", "http://panel"+path, nil)
 	if err != nil {
 		return "", false, err
 	}

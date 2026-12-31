@@ -120,6 +120,50 @@ func TestCodeCommandWithoutRights(t *testing.T) {
 	}
 }
 
+func TestWelcome(t *testing.T) {
+	file, state := gateFile, gateState
+	gateState = t.TempDir()
+	gateFile = filepath.Join(gateState, "gate.env")
+	defer func() { gateFile, gateState = file, state }()
+
+	t.Setenv("RUNTIME_DIRECTORY", t.TempDir())
+	if code, out, errs := run(t, "welcome"); code != 1 || out != "" || errs != "The panel does not run. Type systemctl status knurlos-panel to see why.\n" {
+		t.Fatalf("without the panel: code %d, out %q, errs %q", code, out, errs)
+	}
+	dir := startPanel(t)
+
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	go func() {
+		for {
+			c, err := other.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	_, port, _ := net.SplitHostPort(other.Addr().String())
+	os.WriteFile(gateFile, []byte("KNURLOS_PORT="+port+"\n"), 0o644)
+	if code, out, errs := run(t, "welcome"); code != 1 || errs != "" || !strings.Contains(out, "Another program uses port "+port+".") {
+		t.Fatalf("with a port in use: code %d, out %q, errs %q", code, out, errs)
+	}
+	os.WriteFile(gateFile, []byte("KNURLOS_PORT=80\n"), 0o644)
+	if code, out, errs := run(t, "welcome"); code != 1 || out != "" || !strings.Contains(errs, "KNURLOS_PORT=80") {
+		t.Fatalf("with a bad port: code %d, out %q, errs %q", code, out, errs)
+	}
+
+	if err := os.Chmod(filepath.Join(dir, "control.sock"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := run(t, "welcome"); os.Getuid() != 0 && (code != 1 || errs != "Only the administrator can do this. Type sudo knurlos welcome.\n") {
+		t.Fatalf("without rights: code %d, errs %q", code, errs)
+	}
+}
+
 func TestPanelSaysWhyItEnds(t *testing.T) {
 	t.Setenv("STATE_DIRECTORY", "")
 	t.Setenv("RUNTIME_DIRECTORY", "")

@@ -1,0 +1,44 @@
+# Makes the Debian package. "make deb" fills in the variables.
+name: knurlos
+arch: ${ARCH}
+version: ${DEB_VERSION}
+version_schema: none
+section: admin
+priority: optional
+maintainer: Tarik Caramanico <tarikbc@users.noreply.github.com>
+homepage: https://github.com/tarikbc/KnurlOS
+license: PolyForm-Shield-1.0.0
+description: |
+  Panel for a home server.
+  KnurlOS opens in the browser of a phone or a computer. After the
+  installation it shows its address and a code for the first setup.
+depends:
+  - systemd (>= 254)
+  - init-system-helpers
+contents:
+  - src: ${OUT}/knurlos
+    dst: /usr/bin/knurlos
+    expand: true
+    file_info: {mode: 0755}
+  - src: packaging/systemd/*
+    dst: /usr/lib/systemd/system/
+    file_info: {mode: 0644}
+  - src: packaging/sysusers.conf
+    dst: /usr/lib/sysusers.d/knurlos.conf
+    file_info: {mode: 0644}
+  - src: LICENSE
+    dst: /usr/share/doc/knurlos/copyright
+    file_info: {mode: 0644}
+  - src: NOTICE
+    dst: /usr/share/doc/knurlos/NOTICE
+    file_info: {mode: 0644}
+  - src: ${OUT}/libraries.txt
+    dst: /usr/share/doc/knurlos/libraries.txt
+    expand: true
+    file_info: {mode: 0644}
+scripts:
+  postinstall: packaging/postinst
+  preremove: packaging/prerm
+  postremove: packaging/postrm
+deb:
+  compression: xz

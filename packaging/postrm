@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+if [ -d /run/systemd/system ]; then
+	systemctl --system daemon-reload >/dev/null || true
+fi
+
+# "remove" keeps the accounts, the certificate and the settings. "purge" does not.
+if [ "$1" = purge ]; then
+	if [ -x /usr/bin/deb-systemd-helper ]; then
+		deb-systemd-helper purge knurlos-panel.service knurlos-gate.service >/dev/null || true
+	fi
+	rm -rf /var/lib/knurlos /var/lib/knurlos-gate
+	rm -f /etc/knurlos/gate.env
+	rmdir /etc/knurlos 2>/dev/null || true
+fi
