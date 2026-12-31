@@ -22,17 +22,24 @@ type server struct {
 	t     *testing.T
 	store *people.Store
 	limit *people.Limiter
+	file  string
 }
 
 func newServer(t *testing.T) *server {
 	t.Helper()
-	store, err := people.Open(filepath.Join(t.TempDir(), "panel.db"))
+	return newServerWith(t, Source{})
+}
+
+func newServerWith(t *testing.T, source Source) *server {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "panel.db")
+	store, err := people.Open(file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
 	limit := people.NewLimiter()
-	return &server{Handler(store, limit, fstest.MapFS{}), t, store, limit}
+	return &server{Handler(store, limit, source, fstest.MapFS{}), t, store, limit, file}
 }
 
 func (s *server) code() string {
@@ -331,7 +338,7 @@ func TestNothingSecretInTheLog(t *testing.T) {
 func TestScreensComeFromTheFiles(t *testing.T) {
 	t.Parallel()
 	s := newServer(t)
-	h := Handler(s.store, s.limit, fstest.MapFS{"index.html": {Data: []byte("<p>hello")}})
+	h := Handler(s.store, s.limit, Source{}, fstest.MapFS{"index.html": {Data: []byte("<p>hello")}})
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "https://nas.local/", nil))
 	if b, _ := io.ReadAll(w.Body); w.Code != 200 || string(b) != "<p>hello" {

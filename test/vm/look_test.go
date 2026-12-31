@@ -54,7 +54,7 @@ type facts struct {
 type job struct {
 	ID, Unit, Name, Result, Timer string
 	End, Next                     time.Time
-	Every                         time.Duration
+	Every                         int64
 }
 
 const asPanel = "sudo runuser -u knurlos -- curl -sS --max-time 15 --unix-socket /run/knurlos-helper.sock http://helper"
@@ -66,6 +66,36 @@ func (v *VM) look() (f facts) {
 		v.t.Fatalf("%v:\n%s", err, text)
 	}
 	return f
+}
+
+// status is the answer of the panel, which asks the helper from its sandbox.
+type status struct {
+	Now      time.Time
+	Findings []struct {
+		Key, About string
+		Values     map[string]string
+	}
+	Facts struct {
+		Host                                                            string
+		Storages, Disks, Health, Memory, Apps, Machines, Jobs, Services struct{ At time.Time }
+	}
+}
+
+func (v *VM) status() (s status) {
+	v.t.Helper()
+	text := v.must("sudo knurlos status")
+	if err := json.Unmarshal([]byte(text), &s); err != nil {
+		v.t.Fatalf("%v:\n%s", err, text)
+	}
+	return s
+}
+
+func (s status) keys() string {
+	var keys []string
+	for _, f := range s.Findings {
+		keys = append(keys, strings.TrimSpace(f.Key+" "+f.About))
+	}
+	return strings.Join(keys, ", ")
 }
 
 func (f facts) job(t *testing.T, id string) job {
@@ -95,7 +125,7 @@ func TestLook(t *testing.T) {
 		systemctl start good.service broken.service
 		systemctl start bad.service || true
 		journalctl --sync'`)
-	v.must("sudo apt-get install -y ./knurlos.deb 2>&1")
+	out := v.must("sudo apt-get install -y ./knurlos.deb 2>&1")
 	before := v.look()
 
 	t.Run("disks", func(t *testing.T) {
@@ -131,10 +161,10 @@ func TestLook(t *testing.T) {
 		}
 	})
 	t.Run("jobs", func(t *testing.T) {
-		if j := before.job(t, "good.service"); j.Name != "Copy of the photos" || j.Unit != "good.timer" || j.Result != "ok" || j.Timer != "on" || j.Every != 24*time.Hour || j.End.IsZero() || !j.Next.After(j.End) {
+		if j := before.job(t, "good.service"); j.Name != "Copy of the photos" || j.Unit != "good.timer" || j.Result != "ok" || j.Timer != "on" || j.Every != (24*time.Hour).Milliseconds() || j.End.IsZero() || !j.Next.After(j.End) {
 			t.Errorf("%+v", j)
 		}
-		if j := before.job(t, "bad.service"); j.Result != "failed" || j.Every != time.Hour || j.End.IsZero() {
+		if j := before.job(t, "bad.service"); j.Result != "failed" || j.Every != time.Hour.Milliseconds() || j.End.IsZero() {
 			t.Errorf("%+v", j)
 		}
 		if j := before.job(t, "new.service"); j.Result != "never" || j.Timer != "off" {
@@ -145,6 +175,22 @@ func TestLook(t *testing.T) {
 		}
 		if s := before.Services; s.Problem != "" || !slices.Contains(s.Values, "broken") || slices.Contains(s.Values, "bad") || slices.Contains(s.Values, "smartmontools") {
 			t.Errorf("%+v", s)
+		}
+	})
+	// Two things are wrong on purpose, and nothing else is.
+	const wrong = "job.failed job:bad.service, service.failed"
+	t.Run("the panel says what is wrong", func(t *testing.T) {
+		s := v.status()
+		if s.keys() != wrong || s.Facts.Host != "server" {
+			t.Errorf("%+v", s)
+		}
+		phone := v.browser(t, 443)
+		phone.want("GET", "/api/server", nil, 401, "signin_needed")
+		phone.want("POST", "/api/setup", map[string]string{"code": find(t, setupCode, out), "name": "Ana", "password": password}, 201, "Ana")
+		phone.want("GET", "/api/server", nil, 200, `"key":"job.failed"`)
+		phone.want("GET", "/api/log?job=bad.service", nil, 200, `"Fatal: no key"`)
+		if out, err := v.Run("knurlos status"); err == nil || !strings.Contains(out, "sudo knurlos status") {
+			t.Errorf("without root: %v %s", err, out)
 		}
 	})
 	t.Run("the last lines", func(t *testing.T) {
@@ -180,6 +226,22 @@ func TestLook(t *testing.T) {
 			was, is := before.job(t, id), after.job(t, id)
 			if d := is.End.Sub(was.End); is.Result != was.Result || d < -2*time.Second || d > 2*time.Second {
 				t.Errorf("%+v, before %+v", is, was)
+			}
+		}
+	})
+	t.Run("somebody sets the clock", func(t *testing.T) {
+		was := v.status() // the helper has values with the old time now
+		v.must(`sudo date -s "+3 years"`)
+		s := v.status()
+		if s.keys() != was.keys() || s.Now.Sub(was.Now) < 3*365*24*time.Hour {
+			t.Errorf("%s at %v, before %s at %v", s.keys(), s.Now, was.keys(), was.Now)
+		}
+		for name, at := range map[string]time.Time{
+			"storages": s.Facts.Storages.At, "disks": s.Facts.Disks.At, "health": s.Facts.Health.At, "memory": s.Facts.Memory.At,
+			"apps": s.Facts.Apps.At, "machines": s.Facts.Machines.At, "jobs": s.Facts.Jobs.At, "services": s.Facts.Services.At,
+		} {
+			if age := s.Now.Sub(at); age < 0 || age > 90*time.Second {
+				t.Errorf("%s: %v old", name, age)
 			}
 		}
 	})

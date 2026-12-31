@@ -87,7 +87,7 @@ func TestJobOfToday(t *testing.T) {
 			service("b", "ExecMainStartTimestamp="+ago(2*time.Hour), "ExecMainExitTimestamp="+ago(time.Hour), "Result=exit-code", "ActiveState=failed"), "[]", nil)
 	jobs := jobsOf(t, root)
 	a := jobs["a.service"]
-	if a.Name != "Job a" || a.Unit != "a.timer" || a.Result != "ok" || a.Timer != "on" || a.Every != 24*time.Hour || !near(a.Start, 2*time.Hour) || !near(a.End, time.Hour) || !near(a.Next, -10*time.Hour) {
+	if a.Name != "Job a" || a.Unit != "a.timer" || a.Result != "ok" || a.Timer != "on" || a.Every != (24*time.Hour).Milliseconds() || !near(a.Start, 2*time.Hour) || !near(a.End, time.Hour) || !near(a.Next, -10*time.Hour) {
 		t.Errorf("%+v", a)
 	}
 	if b := jobs["b.service"]; b.Result != "failed" {
@@ -196,7 +196,7 @@ func TestJobFile(t *testing.T) {
 	if j := jobs["c.service"]; j.Files != 0 || j.Result != "ok" {
 		t.Errorf("the file is from an older run: %+v", j)
 	}
-	if j := jobs["own.json"]; j.Name != "Copy to a friend" || j.Result != "failed" || j.Every != 7*24*time.Hour || j.Timer != "" || !near(j.End, 2*time.Hour) {
+	if j := jobs["own.json"]; j.Name != "Copy to a friend" || j.Result != "failed" || j.Every != (7*24*time.Hour).Milliseconds() || j.Timer != "" || !near(j.End, 2*time.Hour) {
 		t.Errorf("%+v", j)
 	}
 	if j := jobs["runs.json"]; j.Result != "running" {
@@ -226,10 +226,10 @@ func TestTimers(t *testing.T) {
 		}
 	}
 	// The server started 1 hour ago, and the timer waits until 1 hour 30 after the start.
-	if j := jobs["hourly.service"]; j.Every != time.Hour || !near(j.Next, -30*time.Minute) {
+	if j := jobs["hourly.service"]; j.Every != time.Hour.Milliseconds() || !near(j.Next, -30*time.Minute) {
 		t.Errorf("%+v", j)
 	}
-	if j := jobs["weekly.service"]; j.Every != 7*24*time.Hour {
+	if j := jobs["weekly.service"]; j.Every != (7 * 24 * time.Hour).Milliseconds() {
 		t.Errorf("%+v", j)
 	}
 	if j := jobs["strange.service"]; j.Every != 0 || j.Name != "strange" {

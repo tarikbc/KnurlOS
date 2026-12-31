@@ -214,6 +214,7 @@ func (h *helper) look(ctx context.Context) (f look.Facts) {
 		<-done // each one ends with ctx
 	}
 	f.HideOurs()
+	f.Now = time.Now()
 	return f
 }
 
@@ -255,16 +256,19 @@ func (h *helper) readJobs(ctx context.Context) jobs {
 
 // mark says why there are no new values. The values that we had stay, with their
 // own time: a disk that was bad a minute ago is not good because it hangs now.
+// Somebody can set the clock after a look, so the time comes from its age.
 func mark[T any](p look.Part[T], s state) look.Part[T] {
-	switch s {
-	case first:
-		return look.Part[T]{At: time.Now(), Problem: look.Reading}
-	case late:
-		p.Problem = look.Timeout
-		if p.At.IsZero() {
-			p.At = time.Now()
-		}
+	now := time.Now()
+	if s == first {
+		return look.Part[T]{At: now, Problem: look.Reading}
 	}
+	if s == late {
+		p.Problem = look.Timeout
+	}
+	if p.At.IsZero() {
+		p.At = now
+	}
+	p.At = now.Add(-now.Sub(p.At))
 	return p
 }
 

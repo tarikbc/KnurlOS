@@ -89,7 +89,10 @@ func TestWeight(t *testing.T) {
 	if readNow != read || writeNow != write {
 		t.Error("the disk cannot sleep")
 	}
-	if log := v.must("sudo journalctl -q --no-pager -u 'knurlos*' --since @" + from); log != "" {
+	// The helper ends one time after the last question, and systemd writes this.
+	const ends = "knurlos-helper.service: Deactivated successfully."
+	log := v.must("sudo journalctl -q --no-pager -u 'knurlos*' --since @" + from)
+	if lines := strings.Split(log, "\n"); log != "" && (len(lines) > 1 || !strings.HasSuffix(lines[0], ends)) {
 		t.Errorf("the log also wakes the disk:\n%s", log)
 	}
 	if out, _ := v.Run("pgrep -af '^/usr/bin/knurlos helper'"); measure > 6*time.Minute && out != "" {

@@ -108,7 +108,7 @@ func timers(ctx context.Context, s source, now time.Time) ([]Job, error) {
 		if !ok {
 			continue
 		}
-		job := Job{ID: t["Unit"], Unit: name, Name: cmp.Or(u["Description"], t["Unit"]), Timer: timerState(t), Next: next(s, t, now), Every: every(t)}
+		job := Job{ID: t["Unit"], Unit: name, Name: cmp.Or(u["Description"], t["Unit"]), Timer: timerState(t), Next: next(s, t, now), Every: every(t).Milliseconds()}
 		if job.Name == job.ID {
 			job.Name = strings.TrimSuffix(job.ID, ".service")
 		}
@@ -314,7 +314,7 @@ func addFiles(s source, jobs []Job, now time.Time) []Job {
 		}
 		jobs = append(jobs, Job{
 			ID: e.Name(), Name: cmp.Or(file.Name, strings.TrimSuffix(e.Name(), ".json")), Start: file.Start, End: file.End,
-			Result: result, Every: interval, Files: file.Files, Bytes: file.Bytes,
+			Result: result, Every: interval.Milliseconds(), Files: file.Files, Bytes: file.Bytes,
 		})
 	}
 	return jobs
@@ -349,7 +349,7 @@ func readJobFile(path string, now time.Time) (file jobFile, result string) {
 // be wrong beside the times of this one.
 func merge(job *Job, file jobFile, result string, interval time.Duration) {
 	job.Name = cmp.Or(file.Name, job.Name)
-	job.Every = cmp.Or(interval, job.Every)
+	job.Every = cmp.Or(interval.Milliseconds(), job.Every)
 	if job.Result == "running" || file.End.IsZero() || file.End.Before(job.Start.Add(-time.Minute)) {
 		return
 	}

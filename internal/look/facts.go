@@ -29,6 +29,7 @@ const (
 
 // Facts is all that the panel knows about the server.
 type Facts struct {
+	Now      time.Time               `json:"now,omitzero"` // when the answer was made
 	Host     string                  `json:"host"`
 	Storages Part[[]Storage]         `json:"storages"`
 	Disks    Part[[]Disk]            `json:"disks"`
@@ -128,17 +129,17 @@ type Machine struct {
 
 // Job is something that runs at fixed times.
 type Job struct {
-	ID     string        `json:"id"`
-	Unit   string        `json:"unit"` // its timer, "" without one
-	Name   string        `json:"name"`
-	Start  time.Time     `json:"start,omitzero"`
-	End    time.Time     `json:"end,omitzero"`
-	Next   time.Time     `json:"next,omitzero"`
-	Result string        `json:"result"` // "ok", "failed", "running", "never", "unknown" or "unreadable" (a broken file)
-	Timer  string        `json:"timer"`  // "on", "off" (the owner turned it off), "stopped" (on, but it does not wait) or ""
-	Every  time.Duration `json:"every"`
-	Files  uint64        `json:"files"`
-	Bytes  uint64        `json:"bytes"`
+	ID     string    `json:"id"`
+	Unit   string    `json:"unit"` // its timer, "" without one
+	Name   string    `json:"name"`
+	Start  time.Time `json:"start,omitzero"`
+	End    time.Time `json:"end,omitzero"`
+	Next   time.Time `json:"next,omitzero"`
+	Result string    `json:"result"` // "ok", "failed", "running", "never", "unknown" or "unreadable" (a broken file)
+	Timer  string    `json:"timer"`  // "on", "off" (the owner turned it off), "stopped" (on, but it does not wait) or ""
+	Every  int64     `json:"every"`  // milliseconds from one run to the next, 0 if nobody says it
+	Files  uint64    `json:"files"`
+	Bytes  uint64    `json:"bytes"`
 }
 
 // HideOurs takes away a fault that is not one of the owner: we brought smartd,
