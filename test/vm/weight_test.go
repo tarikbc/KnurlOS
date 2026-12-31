@@ -58,6 +58,7 @@ func TestWeight(t *testing.T) {
 		t.Fatal("the meter of the disk does not work: the new account wrote nothing")
 	}
 
+	v.look() // so the helper runs, and has to end by itself
 	time.Sleep(measure / 5)
 	read, write := disk()
 	used := processor()
@@ -90,6 +91,9 @@ func TestWeight(t *testing.T) {
 	}
 	if log := v.must("sudo journalctl -q --no-pager -u 'knurlos*' --since @" + from); log != "" {
 		t.Errorf("the log also wakes the disk:\n%s", log)
+	}
+	if out, _ := v.Run("pgrep -af '^/usr/bin/knurlos helper'"); measure > 6*time.Minute && out != "" {
+		t.Errorf("the helper still runs, but nobody asked for %s:\n%s", measure, out)
 	}
 	phone.wantPerson("Ana") // all this time it was ready
 }

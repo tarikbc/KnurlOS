@@ -10,7 +10,7 @@ esac
 
 systemd-sysusers /usr/lib/sysusers.d/knurlos.conf
 
-for unit in knurlos-panel.service knurlos-gate.service; do
+for unit in knurlos-helper.socket knurlos-panel.service knurlos-gate.service; do
 	deb-systemd-helper unmask "$unit" >/dev/null || true
 	# A service that the owner turned off stays off.
 	if deb-systemd-helper --quiet was-enabled "$unit"; then
@@ -23,10 +23,12 @@ done
 if [ -d /run/systemd/system ]; then
 	systemctl --system daemon-reload >/dev/null || true
 	if [ -n "$2" ]; then
-		deb-systemd-invoke restart knurlos-panel.service knurlos-gate.service >/dev/null || true
+		# The next question starts the new helper.
+		deb-systemd-invoke stop knurlos-helper.service >/dev/null || true
+		deb-systemd-invoke restart knurlos-helper.socket knurlos-panel.service knurlos-gate.service >/dev/null || true
 	else
 		# If one does not start, the next step says why in plain words.
-		deb-systemd-invoke start knurlos-panel.service knurlos-gate.service >/dev/null 2>&1 || true
+		deb-systemd-invoke start knurlos-helper.socket knurlos-panel.service knurlos-gate.service >/dev/null 2>&1 || true
 	fi
 fi
 

@@ -1,0 +1,3 @@
+https://deb.debian.org/debian/
+99996d0c8d821409b490c7bb896584336d733abe232160cc81ac89d9f7ed39d1  pool/main/s/smartmontools/smartmontools_7.4-3_amd64.deb
+40dce97dde02cd253bb5023ab665a072b82e933d1457ca9444ab580ad63d6d55  pool/main/s/smartmontools/smartmontools_7.4-3_arm64.deb

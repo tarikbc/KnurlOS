@@ -10,13 +10,16 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/tarikbc/KnurlOS/internal/gate"
+	"github.com/tarikbc/KnurlOS/internal/helper"
 	"github.com/tarikbc/KnurlOS/internal/panel"
+	"github.com/tarikbc/KnurlOS/internal/unit"
 	"github.com/tarikbc/KnurlOS/internal/welcome"
 	"github.com/tarikbc/KnurlOS/words"
 )
@@ -25,6 +28,7 @@ import (
 var version = "dev"
 
 const (
+	panelUser  = "knurlos"
 	runDir     = "/run/knurlos" // of the panel. The unit of the gate has no run folder of its own.
 	securePort = 443
 	plainPort  = 80
@@ -59,6 +63,9 @@ func modes() []mode {
 				})
 			})
 		}},
+		{"helper", "read the disks, the apps and the jobs (systemd starts this)", func(_, errs io.Writer) int {
+			return serve(errs, runHelper)
+		}},
 		{"code", "make a code for the setup or for a forgotten password", code},
 		{"welcome", "show the address of the panel, and the code for the setup", showWelcome},
 		{"version", "show the version", func(out, _ io.Writer) int {
@@ -77,6 +84,22 @@ func serve(errs io.Writer, run func(context.Context) error) int {
 		return 1
 	}
 	return 0
+}
+
+func runHelper(ctx context.Context) error {
+	l, err := unit.Listener()
+	if err != nil {
+		return err
+	}
+	who, err := user.Lookup(panelUser)
+	if err != nil {
+		return err
+	}
+	id, err := strconv.ParseUint(who.Uid, 10, 32)
+	if err != nil {
+		return err
+	}
+	return helper.Run(ctx, l, uint32(id))
 }
 
 // gatePort is 443, or the value of KNURLOS_PORT.

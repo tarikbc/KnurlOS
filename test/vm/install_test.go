@@ -44,6 +44,7 @@ func server(t *testing.T) *VM {
 			t.Fatal(err)
 		}
 	}
+	v.Packages("smartmontools") // the package asks for it
 	// Debian made its own files a moment ago. On a real server they are old and
 	// safe. From here on, a power cut finds what we did not write to the disk.
 	v.must("sync")
@@ -224,6 +225,7 @@ func TestInstall(t *testing.T) {
 			phone = tablet
 		}},
 		{"an update keeps the owner and the session", func(t *testing.T) {
+			v.look() // the helper of the old version runs now
 			old := v.must("knurlos version")
 			out := v.must("sudo apt-get install -y ./newer.deb 2>&1")
 			if strings.Contains(out, "code:") || strings.Contains(out, "https://") {
@@ -239,6 +241,10 @@ func TestInstall(t *testing.T) {
 			if !bytes.Equal(phone.cert, cert) {
 				t.Error("the certificate is new")
 			}
+			v.look()
+			if exe := v.must("sudo readlink /proc/$(systemctl show -P MainPID knurlos-helper)/exe"); strings.Contains(exe, "deleted") {
+				t.Error("the old helper still runs")
+			}
 			out = v.must("sudo knurlos welcome")
 			if find(t, address, out); strings.Contains(out, "code") {
 				t.Errorf("with an owner there is no setup:\n%s", out)
@@ -249,7 +255,7 @@ func TestInstall(t *testing.T) {
 			if now := v.must(listening); now != before {
 				t.Errorf("open ports after the remove:\n%s", now)
 			}
-			v.must("sudo test -s /var/lib/knurlos/panel.db")
+			v.must("sudo test -s /var/lib/knurlos/panel.db && sudo test ! -e /run/knurlos-helper.sock")
 			v.must("sudo apt-get install -y ./newer.deb 2>&1")
 			phone.wantPerson("João")
 		}},

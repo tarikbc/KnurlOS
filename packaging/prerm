@@ -2,5 +2,5 @@
 set -e
 
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
-	deb-systemd-invoke stop knurlos-gate.service knurlos-panel.service >/dev/null || true
+	deb-systemd-invoke stop knurlos-gate.service knurlos-panel.service knurlos-helper.socket knurlos-helper.service >/dev/null || true
 fi
