@@ -31,7 +31,8 @@ func TestText(t *testing.T) {
   Setup code:                                    K7M-Q2X
 
   The browser shows a warning the first time. The connection is encrypted, but
-  the browser does not know this server yet. Choose "Advanced", then go on.
+  the browser does not know this server yet. Choose "Advanced" or "Show
+  Details", then go on.
   Do this only in your home network.
 `
 	if got := Text(addrs("192.168.0.23"), 443, "K7M-Q2X", ""); got != want {

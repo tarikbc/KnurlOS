@@ -8,6 +8,8 @@ export function field(name, label, props) {
   const id = `f${++last}`
   // The blank placeholder tells the styles if the field is empty.
   const input = h('input', {id, name, placeholder: ' ', autocapitalize: 'off', spellcheck: false, ...props})
+  // Not in the props: some browsers have a property with this name that takes only true or false.
+  input.setAttribute('autocorrect', 'off')
   return h('div', {class: 'field'}, h('label', {for: id}, label), h('div', {class: 'slot'}, input))
 }
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -304,6 +305,23 @@ func TestNoConnection(t *testing.T) {
 	guest.see("Cannot reach the server")
 }
 
+// A part of the panel that does not arrive, or a slow network, must not leave
+// an empty page.
+func TestPageIsNeverEmpty(t *testing.T) {
+	t.Parallel()
+	d := newSite(t).withOwner("João").device(command(network.SetBlockedURLs, network.SetBlockedURLsParams{
+		URLPatterns: []*network.BlockPattern{{URLPattern: "https://localhost:*/a/*/signin.js", Block: true}},
+	}))
+	d.see("Loading. If nothing happens, load this page again.")
+	for range 100 {
+		if ask[string](d, "getComputedStyle(document.querySelector('.loading')).opacity") == "1" {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("nobody can see the text")
+}
+
 func TestShowPassword(t *testing.T) {
 	t.Parallel()
 	d := newSite(t).withOwner("João").device()
@@ -333,6 +351,10 @@ func TestPasswordManagers(t *testing.T) {
 		t.Helper()
 		if got := kinds(d); got != w {
 			t.Errorf("got %s, want %s", got, w)
+		}
+		// A phone must not change what a person types, for example a ' in a password.
+		if ask[bool](d, `[...document.querySelectorAll('input')].some(i => i.getAttribute('autocorrect') != 'off')`) {
+			t.Error("the phone can correct a field")
 		}
 	}
 	s := newSite(t)
