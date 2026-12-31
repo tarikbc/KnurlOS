@@ -91,7 +91,7 @@ func TestWeight(t *testing.T) {
 	}
 	// The helper ends one time after the last question, and systemd writes this.
 	const ends = "knurlos-helper.service: Deactivated successfully."
-	log := v.must("sudo journalctl -q --no-pager -u 'knurlos*' --since @" + from)
+	log := strings.TrimSpace(v.must("sudo journalctl -q --no-pager -u 'knurlos*' --since @" + from))
 	if lines := strings.Split(log, "\n"); log != "" && (len(lines) > 1 || !strings.HasSuffix(lines[0], ends)) {
 		t.Errorf("the log also wakes the disk:\n%s", log)
 	}
