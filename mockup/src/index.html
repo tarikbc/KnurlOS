@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>KnurlOS mockup</title>
+<meta name="description" content="Try the screens of KnurlOS, a home server panel in design. Example data only.">
+<meta name="robots" content="noindex">
+<link rel="icon" href="{{icon}}">
+<style>/*CSS*/
+body{margin:0;height:100dvh;display:flex;flex-direction:column;background:#77706a;overflow:hidden}
+.mock{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:46px;padding:0 12px;background:#fff;color:#222;font:500 14px/18px "Barlow",system-ui,sans-serif}.mnote{display:flex;gap:16px;align-items:center;flex:1;min-width:0;margin-left:8px;color:#555;font-weight:400}.mnote a{margin-left:auto;color:#222;font-weight:600;padding:7px 0}
+@media(max-width:899px){.mock{padding:7px 12px 0}.mnote{flex-basis:100%;margin:0;min-height:32px}}
+@media(max-width:699px){.mock [data-k=view]{display:none}.mock select{flex:1;min-width:0}.mock [data-k=state]{flex:1.8}.mock button{height:28px;margin-left:auto}.mock button:not([hidden])+a{margin-left:0}.mnote{font-size:13px;gap:10px}}
+.mock strong{font-weight:600;margin-right:4px}.mock select{font:inherit;color:inherit;height:32px;border:1px solid #c9c9c9;border-radius:6px;background:#fff;padding:0 6px}.mock button{font:inherit;color:inherit;height:32px;border:1px solid #c9c9c9;border-radius:6px;background:#fff;padding:0 10px;white-space:nowrap;cursor:pointer}.mock button[hidden]{display:none}
+.stagebox{flex:1;min-height:0;display:flex;justify-content:center;align-items:center}
+@media(min-width:700px){.stagebox.phone .app{width:390px;height:min(844px,calc(100% - 36px));border-radius:44px;box-shadow:0 0 0 2px #45413d,0 0 0 10px #0a0a0a,0 30px 60px -10px rgba(0,0,0,.5)}.stagebox.phone{--safe:1}}
+</style>
+</head>
+<body>
+<div class="mock" role="group" aria-label="Mockup controls"><strong>Mockup</strong>
+<select data-k="state" aria-label="Situation"><option value="normal">Normal</option><option value="locked">After a restart</option><option value="disk">Disk fault</option><option value="offline">No connection</option><option value="setup">First setup</option><option value="signin">Sign in</option></select>
+<select data-k="disks" aria-label="Disks"><option value="1">1 disk</option><option value="2">2 disks</option><option value="4">4 disks</option></select>
+<select data-k="view" aria-label="Size"><option value="phone">Phone</option><option value="full">Computer</option></select>
+<select data-k="theme" aria-label="Theme"><option value="light">Light</option><option value="dark">Dark</option></select><div class="mnote"><span id="mn"></span><button data-demo hidden>Example upload</button><a href="https://github.com/tarikbc/KnurlOS">GitHub</a></div></div>
+<div class="stagebox phone" id="stage"><div id="app"></div></div>
+<script>/*JS*/</script>
+</body>
+</html>
