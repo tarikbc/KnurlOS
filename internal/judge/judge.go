@@ -52,13 +52,15 @@ const (
 	bad  = "bad"
 	warn = "warn"
 
-	fresh       = 30 * time.Second // older facts say nothing about now
-	freshHealth = 90 * time.Second
-	clockMoves  = 5 * time.Second // a small step back of the clock is normal
+	fresh      = 30 * time.Second // older facts say nothing about now
+	clockMoves = 5 * time.Second  // a small step back of the clock is normal
 
 	fullWarn, fullBad = .85, .95
 	memoryPart        = 20 // the memory is full with less than 1/20 free
 )
+
+// FreshHealth is how old the health of the disks may be.
+const FreshHealth = 90 * time.Second
 
 // Judge gives all findings, the worst first. An empty list says that all is well
 // and that the panel could see it.
@@ -139,7 +141,7 @@ func (c *court) groups() {
 	disks := see("disks", c.Disks.Problem, c.Disks.At, fresh)
 	storages := see("disks", c.Storages.Problem, c.Storages.At, fresh)
 	c.seesDisks = disks && storages
-	c.seesHealth = see("healths", c.Health.Problem, c.Health.At, freshHealth)
+	c.seesHealth = see("healths", c.Health.Problem, c.Health.At, FreshHealth)
 	c.seesMemory = see("memory", c.Memory.Problem, c.Memory.At, fresh)
 	c.seesApps = see("apps", c.Apps.Problem, c.Apps.At, fresh)
 	c.seesMachines = see("machines", c.Machines.Problem, c.Machines.At, fresh)

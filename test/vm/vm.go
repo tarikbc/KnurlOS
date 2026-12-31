@@ -42,11 +42,19 @@ type VM struct {
 	t         *testing.T
 	arch, dir string
 	ports     map[int]int
+	disks     []disk
 	power     io.Closer
 	off       chan error
 }
 
-// Start makes a new machine from the Debian image and waits until it is ready.
+// disk is one more disk in the machine.
+type disk struct {
+	kind   string // "sata" or "nvme". Both can say their health
+	size   int64
+	serial string
+}
+
+// Start makes a new machine from the Debian image. It is off.
 func Start(t *testing.T, arch string) *VM {
 	t.Helper()
 	base, err := image(arch)
@@ -61,7 +69,6 @@ func Start(t *testing.T, arch string) *VM {
 	v := &VM{t: t, arch: arch, dir: dir, ports: map[int]int{22: 0, 80: 0, 443: 0, 8443: 0}}
 	v.tool("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", v.file("key"))
 	v.tool("qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", base, v.file("disk.qcow2"))
-	v.tool("qemu-img", "create", "-q", "-f", "raw", v.file("nvme.img"), "64M")
 	key, err := os.ReadFile(v.file("key.pub"))
 	if err != nil {
 		t.Fatal(err)
@@ -88,6 +95,13 @@ func Start(t *testing.T, arch string) *VM {
 	return v
 }
 
+// Disk puts one more disk in a machine that is off.
+func (v *VM) Disk(d disk) {
+	v.t.Helper()
+	v.tool("qemu-img", "create", "-q", "-f", "raw", v.file(d.serial+".img"), fmt.Sprint(d.size))
+	v.disks = append(v.disks, d)
+}
+
 // Start turns the machine on.
 func (v *VM) Start() {
 	v.t.Helper()
@@ -109,9 +123,13 @@ func (v *VM) Start() {
 		"-qmp", "unix:" + v.file("qmp.sock") + ",server=on,wait=off",
 		"-drive", "if=virtio,format=qcow2,file=" + v.file("disk.qcow2"),
 		"-drive", "if=virtio,format=raw,readonly=on,file.driver=vvfat,file.label=cidata,file.dir=" + v.file("cidata"),
-		// This one can say its health.
-		"-drive", "if=none,id=nvme,format=raw,file=" + v.file("nvme.img"), "-device", "nvme,drive=nvme,serial=TEST-1",
+		"-device", "ich9-ahci,id=sata",
 		"-netdev", "user,id=cable,restrict=on" + forwards, "-device", "virtio-net-pci,netdev=cable,romfile=",
+	}
+	for i, d := range v.disks {
+		device := map[string]string{"sata": fmt.Sprintf("ide-hd,rotation_rate=7200,bus=sata.%d", i), "nvme": "nvme"}[d.kind]
+		args = append(args, "-drive", "if=none,format=raw,id="+d.serial+",file="+v.file(d.serial+".img"),
+			"-device", device+",id=disk-"+d.serial+",drive="+d.serial+",serial="+d.serial)
 	}
 	if firmware != "" {
 		args = append(args, "-bios", firmware)
@@ -159,6 +177,23 @@ func (v *VM) stop() { v.PowerCut() }
 // Cable takes the network cable out, or puts it in.
 func (v *VM) Cable(in bool) {
 	v.t.Helper()
+	v.order("set_link", map[string]any{"name": "cable", "up": in})
+}
+
+// Hang makes a disk so slow that it does not end a write, as a disk that dies. With
+// false it is a good disk again.
+func (v *VM) Hang(serial string, on bool) {
+	v.t.Helper()
+	limits := map[string]any{"id": "disk-" + serial, "bps": 0, "bps_rd": 0, "bps_wr": 0, "iops": 0, "iops_rd": 0, "iops_wr": 0}
+	if on {
+		limits["bps_wr"] = 1
+	}
+	v.order("block_set_io_throttle", limits)
+}
+
+// order gives an order to QEMU, which is the hardware of the machine.
+func (v *VM) order(name string, arguments map[string]any) {
+	v.t.Helper()
 	c, err := net.Dial("unix", v.file("qmp.sock"))
 	if err != nil {
 		v.t.Fatal(err)
@@ -167,12 +202,12 @@ func (v *VM) Cable(in bool) {
 	c.SetDeadline(time.Now().Add(10 * time.Second))
 	out, answers := json.NewEncoder(c), json.NewDecoder(c)
 	type m = map[string]any
-	for _, order := range []m{{"execute": "qmp_capabilities"}, {"execute": "set_link", "arguments": m{"name": "cable", "up": in}}} {
+	for _, order := range []m{{"execute": "qmp_capabilities"}, {"execute": name, "arguments": arguments}} {
 		out.Encode(order)
 		for {
 			var a m
 			if err := answers.Decode(&a); err != nil || a["error"] != nil {
-				v.t.Fatal(a["error"], err)
+				v.t.Fatal(name, a["error"], err)
 			}
 			if a["return"] != nil {
 				break
@@ -201,6 +236,21 @@ func (v *VM) Copy(local, remote string) error {
 		return fmt.Errorf("%w: %s", err, out)
 	}
 	return nil
+}
+
+// Program builds one of our own small programs and puts it in the machine.
+func (v *VM) Program(folder, remote string) {
+	v.t.Helper()
+	local := v.file(filepath.Base(remote))
+	c := exec.Command("go", "build", "-trimpath", "-ldflags", "-s -w", "-o", local, folder)
+	c.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+v.arch)
+	if out, err := c.CombinedOutput(); err != nil {
+		v.t.Fatalf("%s: %v\n%s", folder, err, out)
+	}
+	if err := v.Copy(local, remote); err != nil {
+		v.t.Fatal(err)
+	}
+	v.must("chmod +x " + remote)
 }
 
 func (v *VM) ssh(command string) *exec.Cmd {

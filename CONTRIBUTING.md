@@ -15,7 +15,7 @@ You need Go, `make` and `shellcheck`, on Linux or a Mac.
 |---|---|---|
 | `make check` | Format, tests, licenses of the libraries | |
 | `make screens` | Uses the screens in a real browser | Chrome |
-| `make vm` | Installs the package on Debian 13, cuts the power, updates and removes it | QEMU |
+| `make vm` | Installs the package on Debian 13, cuts the power, takes a disk out, and compares what the panel says with what the server says | QEMU |
 | `make weight` | Measures memory, processor and disk for 10 minutes | QEMU |
 | `make deb ARCH=amd64` | Makes the Debian package in `build/` | |
 

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tarikbc/KnurlOS/internal/judge"
 	"github.com/tarikbc/KnurlOS/internal/look"
 )
 
@@ -182,7 +183,7 @@ func TestSlowGroup(t *testing.T) {
 	}
 	r.health = func(ctx context.Context, _ []look.Disk) look.Part[map[string]look.Health] {
 		health.Add(1)
-		if end, ok := ctx.Deadline(); !ok || time.Until(end) < 15*time.Second {
+		if end, ok := ctx.Deadline(); !ok || time.Until(end) < 8*time.Second {
 			t.Errorf("the disks have only until %v", end)
 		}
 		<-hang
@@ -361,5 +362,13 @@ func TestNothingSecretInTheLog(t *testing.T) {
 func TestNoHelper(t *testing.T) {
 	if _, err := Ask(context.Background(), "/tmp/there-is-no-helper.sock"); err == nil {
 		t.Error("no error")
+	}
+}
+
+// One disk that hangs makes each look at the health as long as it can be. The
+// health of the other disks must not get too old because of it.
+func TestHealthWithADiskThatHangs(t *testing.T) {
+	if oldest := healthTime + healthKeeps + healthTime; oldest >= judge.FreshHealth {
+		t.Errorf("the health can be %s old, and after %s the panel says that it sees no disk", oldest, judge.FreshHealth)
 	}
 }

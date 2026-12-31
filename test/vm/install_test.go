@@ -27,13 +27,16 @@ var (
 )
 
 // server starts a machine with the packages in it, but not installed.
-func server(t *testing.T) *VM {
+func server(t *testing.T, disks ...disk) *VM {
 	t.Helper()
 	arch := os.Getenv("ARCH")
 	if arch == "" {
 		arch = runtime.GOARCH
 	}
 	v := Start(t, arch)
+	for _, d := range disks {
+		v.Disk(d)
+	}
 	v.Start()
 	for name, variable := range map[string]string{"knurlos.deb": "DEB", "newer.deb": "DEB_NEWER"} {
 		path := os.Getenv(variable)
@@ -125,6 +128,22 @@ func (b *browser) wantStranger() {
 	b.want("GET", "/api/state", nil, 200, `"person":null`)
 }
 
+type step struct {
+	name string
+	run  func(t *testing.T)
+}
+
+// steps runs one step after the other. Each one needs the one before it.
+func (v *VM) steps(all []step) {
+	whole := v.t
+	defer func() { v.t = whole }()
+	for _, s := range all {
+		if !whole.Run(s.name, func(t *testing.T) { v.t = t; s.run(t) }) {
+			whole.FailNow()
+		}
+	}
+}
+
 const listening = "ss -Hltn | awk '{print $4}' | sort -u"
 
 func TestInstall(t *testing.T) {
@@ -135,10 +154,7 @@ func TestInstall(t *testing.T) {
 	var cert []byte
 	before := v.must(listening)
 
-	for _, step := range []struct {
-		name string
-		run  func(t *testing.T)
-	}{
+	v.steps([]step{
 		{"the install shows an address and a code", func(t *testing.T) {
 			out := v.must("sudo apt-get install -y ./knurlos.deb 2>&1")
 			code = find(t, setupCode, out)
@@ -265,16 +281,7 @@ func TestInstall(t *testing.T) {
 				t.Errorf("still there:\n%s", left)
 			}
 		}},
-	} {
-		if !t.Run(step.name, func(t *testing.T) {
-			whole := v.t
-			v.t = t
-			defer func() { v.t = whole }()
-			step.run(t)
-		}) {
-			t.FailNow() // the next steps need this one
-		}
-	}
+	})
 }
 
 func TestInstallWithPortInUse(t *testing.T) {

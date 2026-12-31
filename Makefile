@@ -62,7 +62,8 @@ vm:
 	ARCH=$(ARCH) DEB=$$(ls $(CURDIR)/build/old/*_$(ARCH).deb) DEB_NEWER=$$(ls $(CURDIR)/build/new/*_$(ARCH).deb) \
 		go -C test test -v -count=1 -timeout 20m ./vm -run '$(or $(RUN),TestInstall|TestLook)'
 
-# What the panel uses when nobody uses it. This takes 13 minutes.
+# What the panel uses when nobody uses it, and when a page is open. This takes 13
+# minutes.
 weight:
 	$(MAKE) vm RUN=TestWeight
 

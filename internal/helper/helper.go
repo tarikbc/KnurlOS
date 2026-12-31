@@ -23,7 +23,7 @@ const (
 	idleTime    = 5 * time.Minute
 	groupTime   = 4 * time.Second                  // for one group
 	waitTime    = groupTime + 300*time.Millisecond // so a group can still say itself that it was too slow
-	healthTime  = 20 * time.Second
+	healthTime  = 10 * time.Second
 	keepTime    = 5 * time.Second // more phones do not cost more
 	healthKeeps = time.Minute
 )
