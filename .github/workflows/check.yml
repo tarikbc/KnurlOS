@@ -36,4 +36,7 @@ jobs:
         with:
           go-version-file: test/go.mod
           cache-dependency-path: test/go.sum
+      # This Ubuntu gives a sandbox to Google Chrome, but not to its Chromium.
       - run: make screens
+        env:
+          CHROME: /usr/bin/google-chrome

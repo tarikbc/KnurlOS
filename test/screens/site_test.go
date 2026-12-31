@@ -31,6 +31,9 @@ var chrome context.Context // one browser for all tests
 
 func TestMain(m *testing.M) {
 	options := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.IgnoreCertErrors, chromedp.Flag("lang", "en-US"))
+	if path := os.Getenv("CHROME"); path != "" {
+		options = append(options, chromedp.ExecPath(path))
+	}
 	all, stop := chromedp.NewExecAllocator(context.Background(), options...)
 	browser, end := chromedp.NewContext(all)
 	if err := chromedp.Do(browser); err != nil {
