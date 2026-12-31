@@ -11,9 +11,11 @@ TAG_VERSION = $(shell echo '$(VERSION)' | sed -n -e 's/^v//' -e 's/-dirty$$/+dir
 DATE_VERSION = 0.0.0~$(shell TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S).$(subst -,.,$(VERSION))
 DEB_VERSION ?= $(or $(TAG_VERSION),$(DATE_VERSION))
 ARCH ?= $(shell go env GOARCH)
+GOROOT = $(shell go env GOROOT)
 OUT = build/$(ARCH)
+DEBS = build
 
-.PHONY: check format vet web test screens scripts deb licenses mockup
+.PHONY: check format vet web test screens scripts deb vm weight licenses mockup
 
 # Everything that must pass before a change goes in.
 check: format vet scripts test licenses
@@ -42,13 +44,27 @@ scripts:
 
 # The Debian package, in build/. ARCH is amd64 or arm64.
 deb: web
-	mkdir -p $(OUT)
+	mkdir -p $(OUT) $(DEBS)
+	rm -f $(DEBS)/knurlos_*_$(ARCH).deb
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -trimpath -ldflags "-s -w -X main.version=$(DEB_VERSION)" -o $(OUT)/knurlos ./cmd/knurlos
 	$(GO_LICENSES) report ./cmd/knurlos --ignore github.com/tarikbc/KnurlOS --template packaging/libraries.tpl 2>/dev/null >$(OUT)/libraries.txt
-	for part in "The Go language|$$(go env GOROOT)/LICENSE" "Barlow, the typeface|web/src/fonts/OFL.txt"; do \
-		printf '\n%s\n\n' "==== $${part%%|*} ===="; cat "$${part#*|}"; done >>$(OUT)/libraries.txt
+	printf '\n==== The Go language ====\n\n' >>$(OUT)/libraries.txt
+	cat "$(firstword $(wildcard $(GOROOT)/LICENSE $(GOROOT)/../LICENSE))" >>$(OUT)/libraries.txt
+	printf '\n==== Barlow, the typeface ====\n\n' >>$(OUT)/libraries.txt
+	cat web/src/fonts/OFL.txt >>$(OUT)/libraries.txt
 	ARCH=$(ARCH) DEB_VERSION=$(DEB_VERSION) OUT=$(OUT) SOURCE_DATE_EPOCH=$$(git log -1 --format=%ct) \
-		$(NFPM) package --config packaging/nfpm.yaml --packager deb --target build/
+		$(NFPM) package --config packaging/nfpm.yaml --packager deb --target $(DEBS)/
+
+# Installs the package on Debian 13 in a virtual machine, and does what people do.
+vm:
+	$(MAKE) deb DEBS=build/old DEB_VERSION=0.0.1~1
+	$(MAKE) deb DEBS=build/new DEB_VERSION=0.0.1~2
+	ARCH=$(ARCH) DEB=$$(ls $(CURDIR)/build/old/*_$(ARCH).deb) DEB_NEWER=$$(ls $(CURDIR)/build/new/*_$(ARCH).deb) \
+		go -C test test -v -count=1 -timeout 20m ./vm -run '$(or $(RUN),TestInstall)'
+
+# What the panel uses when nobody uses it. This takes 13 minutes.
+weight:
+	$(MAKE) vm RUN=TestWeight
 
 # Our own module is left out: the tool does not know its license.
 licenses:
