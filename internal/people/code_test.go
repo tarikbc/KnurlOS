@@ -1,6 +1,7 @@
 package people
 
 import (
+	"context"
 	"errors"
 	"regexp"
 	"strings"
@@ -312,6 +313,33 @@ func TestSignInDuringAReset(t *testing.T) {
 		t.Fatalf("a session from the old password: %q, %v", token, err)
 	}
 	if _, err := s.NewSession(t.Context(), owner, "Mac"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A visitor who sends a code and hangs up while others calculate: no code was
+// compared, so no try is gone.
+func TestHangingUpCostsNoTry(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t)
+	code := newCode(t, s)
+	for range cap(s.work) {
+		s.work <- struct{}{} // all places are taken
+	}
+	for range 15 {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Millisecond)
+		if err := s.CheckCode(ctx, wrongCode(code)); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		cancel()
+	}
+	for range cap(s.work) {
+		<-s.work
+	}
+	if n := triesLeft(t, s); n != 10 {
+		t.Fatalf("%d tries left", n)
+	}
+	if err := s.CheckCode(t.Context(), code); err != nil {
 		t.Fatal(err)
 	}
 }
