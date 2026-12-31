@@ -32,6 +32,11 @@
   "time.seconds": "{n} seconds",
   "time.minute": "1 minute",
   "time.minutes": "{n} minutes",
+  "cli.code": "Code: {code}",
+  "cli.code.setup": "It works one time.",
+  "cli.code.reset": "It works one time, for 1 hour. Open the panel and tap \"I forgot the password\".",
+  "cli.nopanel": "The panel does not run. Type systemctl status knurlos-panel to see why.",
+  "cli.noadmin": "Only the administrator can do this. Type sudo knurlos code.",
   "offline.title": "Cannot reach the server",
   "offline.lead": "Check that your device is in the home network."
 }

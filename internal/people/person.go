@@ -21,6 +21,8 @@ type Person struct {
 	ID   int64
 	Name string
 	Role Role
+
+	generation int64 // of the password
 }
 
 var (
@@ -81,7 +83,7 @@ func (s *Store) add(ctx context.Context, db database, role Role, name, password 
 }
 
 func (s *Store) insert(ctx context.Context, db database, role Role, name, hash string) (Person, error) {
-	p := Person{Name: cleanName(name), Role: role}
+	p := Person{Name: cleanName(name), Role: role, generation: 1}
 	r, err := db.ExecContext(ctx, "INSERT INTO person (name, name_key, role, password, created) VALUES (?, ?, ?, ?, ?)",
 		p.Name, nameKey(name), string(role), hash, s.Now().Unix())
 	if err != nil {
@@ -103,8 +105,8 @@ func (s *Store) HasOwner(ctx context.Context) (bool, error) {
 func (s *Store) SignIn(ctx context.Context, name, password string) (Person, error) {
 	var p Person
 	var saved string
-	err := s.db.QueryRowContext(ctx, "SELECT id, name, role, password FROM person WHERE name_key = ?", nameKey(name)).
-		Scan(&p.ID, &p.Name, &p.Role, &saved)
+	err := s.db.QueryRowContext(ctx, "SELECT id, name, role, generation, password FROM person WHERE name_key = ?", nameKey(name)).
+		Scan(&p.ID, &p.Name, &p.Role, &p.generation, &saved)
 	known := err == nil
 	if errors.Is(err, sql.ErrNoRows) {
 		saved = noPassword

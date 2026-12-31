@@ -23,8 +23,8 @@ func tokenHash(token string) []byte {
 }
 
 // NewSession signs a person in on one device. The file keeps only a hash of the
-// token.
-func (s *Store) NewSession(ctx context.Context, person int64, device string) (string, error) {
+// token. It fails if the password changed after we found the person.
+func (s *Store) NewSession(ctx context.Context, p Person, device string) (string, error) {
 	b := make([]byte, 32)
 	rand.Read(b)
 	token, now := base64.RawURLEncoding.EncodeToString(b), s.Now()
@@ -32,9 +32,16 @@ func (s *Store) NewSession(ctx context.Context, person int64, device string) (st
 		if _, err := tx.ExecContext(ctx, "DELETE FROM session WHERE seen <= ?", now.Add(-sessionLife).Unix()); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "INSERT INTO session (token_hash, person, device, created, seen) VALUES (?, ?, ?, ?, ?)",
-			tokenHash(token), person, device, now.Unix(), now.Unix())
-		return err
+		r, err := tx.ExecContext(ctx, `INSERT INTO session (token_hash, person, device, created, seen)
+			SELECT ?, id, ?, ?, ? FROM person WHERE id = ? AND generation = ?`,
+			tokenHash(token), device, now.Unix(), now.Unix(), p.ID, p.generation)
+		if err != nil {
+			return err
+		}
+		if n, err := r.RowsAffected(); err != nil || n == 0 {
+			return errors.Join(ErrNoSession, err)
+		}
+		return nil
 	})
 	if err != nil {
 		return "", err
@@ -46,9 +53,9 @@ func (s *Store) NewSession(ctx context.Context, person int64, device string) (st
 func (s *Store) SessionPerson(ctx context.Context, token string) (Person, error) {
 	var p Person
 	var last int64
-	err := s.db.QueryRowContext(ctx, `SELECT person.id, person.name, person.role, session.seen
+	err := s.db.QueryRowContext(ctx, `SELECT person.id, person.name, person.role, person.generation, session.seen
 		FROM session JOIN person ON person.id = session.person WHERE token_hash = ?`, tokenHash(token)).
-		Scan(&p.ID, &p.Name, &p.Role, &last)
+		Scan(&p.ID, &p.Name, &p.Role, &p.generation, &last)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Person{}, ErrNoSession
 	} else if err != nil {

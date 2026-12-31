@@ -42,15 +42,11 @@ func (s *Store) NewCode(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	has, err := s.HasOwner(ctx)
-	if err != nil {
-		return "", err
-	}
-	var ends sql.NullInt64 // before the setup a code has no end
-	if has {
-		ends = sql.NullInt64{Int64: s.Now().Add(resetLife).Unix(), Valid: true}
-	}
-	_, err = s.db.ExecContext(ctx, "INSERT OR REPLACE INTO code (id, hash, tries, ends) VALUES (1, ?, ?, ?)", hash, codeTries, ends)
+	// Before the setup a code has no end. One statement decides this, because
+	// the setup can end at the same moment.
+	_, err = s.db.ExecContext(ctx, `INSERT OR REPLACE INTO code (id, hash, tries, ends)
+		SELECT 1, ?, ?, CASE WHEN EXISTS (SELECT 1 FROM person WHERE role = 'owner') THEN ? END`,
+		hash, codeTries, s.Now().Add(resetLife).Unix())
 	return string(letters[:3]) + "-" + string(letters[3:]), err
 }
 
@@ -175,7 +171,8 @@ func (s *Store) ResetOwner(ctx context.Context, code, password string) (Person, 
 		if err := useCode(ctx, tx, saved); err != nil {
 			return err
 		}
-		err := tx.QueryRowContext(ctx, "UPDATE person SET password = ? WHERE role = 'owner' RETURNING id, name", hash).Scan(&p.ID, &p.Name)
+		err := tx.QueryRowContext(ctx, `UPDATE person SET password = ?, generation = generation + 1
+			WHERE role = 'owner' RETURNING id, name, generation`, hash).Scan(&p.ID, &p.Name, &p.generation)
 		if err != nil {
 			return err
 		}

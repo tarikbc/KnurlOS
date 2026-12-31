@@ -212,14 +212,14 @@ func TestResetEndsSessions(t *testing.T) {
 	t.Parallel()
 	s, _ := newStore(t)
 	p := addOwner(t, s, "João", "correct horse")
-	a, _ := s.NewSession(t.Context(), p.ID, "Mac")
-	b, _ := s.NewSession(t.Context(), p.ID, "iPhone")
+	a, _ := s.NewSession(t.Context(), p, "Mac")
+	b, _ := s.NewSession(t.Context(), p, "iPhone")
 	code := newCode(t, s)
 	if _, err := s.ResetOwner(t.Context(), code, "short"); !errors.Is(err, ErrPasswordShort) {
 		t.Fatal(err)
 	}
 	got, err := s.ResetOwner(t.Context(), code, "new password")
-	if err != nil || got != p {
+	if err != nil || got.ID != p.ID || got.Name != p.Name || got.Role != p.Role {
 		t.Fatalf("%+v, %v", got, err)
 	}
 	for _, token := range []string{a, b} {
@@ -291,5 +291,27 @@ func TestTheLaterOneReadsThatAnOwnerExists(t *testing.T) {
 	}
 	if exists != 3 {
 		t.Fatalf("%d of 3 read that an owner exists", exists)
+	}
+}
+
+// Somebody signs in with the old password while the owner sets a new one: the
+// old password is correct when we look, but the session comes after the reset.
+func TestSignInDuringAReset(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t)
+	addOwner(t, s, "João", "correct horse")
+	thief, err := s.SignIn(t.Context(), "João", "correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := s.ResetOwner(t.Context(), newCode(t, s), "new password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token, err := s.NewSession(t.Context(), thief, "thief"); !errors.Is(err, ErrNoSession) || token != "" {
+		t.Fatalf("a session from the old password: %q, %v", token, err)
+	}
+	if _, err := s.NewSession(t.Context(), owner, "Mac"); err != nil {
+		t.Fatal(err)
 	}
 }

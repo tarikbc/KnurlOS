@@ -26,12 +26,13 @@ type Store struct {
 // changes an old one.
 var steps = []string{`
 CREATE TABLE person (
-	id       INTEGER PRIMARY KEY,
-	name     TEXT NOT NULL,
-	name_key TEXT NOT NULL UNIQUE,
-	role     TEXT NOT NULL CHECK (role IN ('owner', 'family')),
-	password TEXT NOT NULL,
-	created  INTEGER NOT NULL
+	id         INTEGER PRIMARY KEY,
+	name       TEXT NOT NULL,
+	name_key   TEXT NOT NULL UNIQUE,
+	role       TEXT NOT NULL CHECK (role IN ('owner', 'family')),
+	password   TEXT NOT NULL,
+	created    INTEGER NOT NULL,
+	generation INTEGER NOT NULL DEFAULT 1 -- goes up with each new password
 ) STRICT;
 CREATE UNIQUE INDEX one_owner ON person (role) WHERE role = 'owner';
 CREATE TABLE session (

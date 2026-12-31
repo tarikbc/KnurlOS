@@ -174,7 +174,7 @@ func TestTokenIsNotInTheFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := addOwner(t, s, "João", "correct horse")
-	token, err := s.NewSession(t.Context(), p.ID, "iPhone")
+	token, err := s.NewSession(t.Context(), p, "iPhone")
 	if err != nil || len(token) != 43 {
 		t.Fatalf("token %q, %v", token, err)
 	}
@@ -204,7 +204,7 @@ func TestSessionEndsAfter30Days(t *testing.T) {
 	t.Parallel()
 	s, c := newStore(t)
 	p := addOwner(t, s, "João", "correct horse")
-	token, _ := s.NewSession(t.Context(), p.ID, "Mac")
+	token, _ := s.NewSession(t.Context(), p, "Mac")
 	for range 2 { // the second time proves that the first use made it longer
 		c.forward(29*24*time.Hour + 23*time.Hour)
 		if got, err := s.SessionPerson(t.Context(), token); err != nil || got != p {
@@ -221,8 +221,8 @@ func TestSessionOfAnotherToken(t *testing.T) {
 	t.Parallel()
 	s, _ := newStore(t)
 	p := addOwner(t, s, "João", "correct horse")
-	a, _ := s.NewSession(t.Context(), p.ID, "Mac")
-	b, _ := s.NewSession(t.Context(), p.ID, "iPhone")
+	a, _ := s.NewSession(t.Context(), p, "Mac")
+	b, _ := s.NewSession(t.Context(), p, "iPhone")
 	if a == b {
 		t.Fatal("two sessions with one token")
 	}
@@ -246,9 +246,9 @@ func TestOldSessionsLeaveTheFile(t *testing.T) {
 	t.Parallel()
 	s, c := newStore(t)
 	p := addOwner(t, s, "João", "correct horse")
-	s.NewSession(t.Context(), p.ID, "old")
+	s.NewSession(t.Context(), p, "old")
 	c.forward(31 * 24 * time.Hour)
-	s.NewSession(t.Context(), p.ID, "new")
+	s.NewSession(t.Context(), p, "new")
 	var n int
 	if s.db.QueryRow("SELECT count(*) FROM session").Scan(&n); n != 1 {
 		t.Fatalf("%d sessions in the file", n)
@@ -259,7 +259,7 @@ func TestSeenIsWrittenOncePerHour(t *testing.T) {
 	t.Parallel()
 	s, c := newStore(t)
 	p := addOwner(t, s, "João", "correct horse")
-	token, _ := s.NewSession(t.Context(), p.ID, "Mac")
+	token, _ := s.NewSession(t.Context(), p, "Mac")
 	first, begin := seen(t, s), c.now
 	for i := range 100 {
 		c.now = begin.Add(time.Duration(i) * 59 * time.Minute / 99)
@@ -281,7 +281,7 @@ func TestClockGoesBack(t *testing.T) {
 	t.Parallel()
 	s, c := newStore(t)
 	p := addOwner(t, s, "João", "correct horse")
-	token, _ := s.NewSession(t.Context(), p.ID, "Mac")
+	token, _ := s.NewSession(t.Context(), p, "Mac")
 	c.forward(-10 * 365 * 24 * time.Hour)
 	if _, err := s.SessionPerson(t.Context(), token); err != nil {
 		t.Fatal(err)
