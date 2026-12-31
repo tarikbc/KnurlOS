@@ -11,4 +11,12 @@ What I want from it:
 - **Safe disks.** Your files are encrypted, so a stolen disk is only a disk.
 - **One disk or many.** It shows what happens to your files when a disk stops, before you choose.
 
-The first code comes after the design is ready. I will add the licence before that. KnurlOS will be open source.
+The first code comes after the design is ready.
+
+## License
+
+The source of KnurlOS is public, under the [PolyForm Shield License 1.0.0](LICENSE). You can use it at home or at work, read it, change it and share it. You cannot sell it or publish a product that competes with it, not even for free. This is not an open source license.
+
+If I ever stop KnurlOS, the license lets others continue it. A home server should not depend on one person.
+
+Ideas and changes are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
