@@ -1,22 +1,147 @@
-# KnurlOS
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="res/readme/lockup-dark.webp">
+    <img src="res/readme/lockup-light.webp" width="460" alt="KnurlOS: a black knurled thumbscrew beside the name">
+  </picture>
+</p>
 
-A home server that stays yours. It is Debian with one good panel, for your phone and your computer.
+<h3 align="center">A home server that stays yours: Debian, with one good panel for your phone and your computer.</h3>
 
-**I am designing it now. There is nothing to install yet.**
+<p align="center">
+  <b>I am designing it now. There is nothing to install yet.</b><br>
+  But the screens are drawn, and you can use them in your browser.<br>
+  Your files, your apps, your disks and your backups, on a small computer in your home.
+</p>
 
-What I want from it:
+<p align="center">
+  <a href="https://tarikbc.github.io/KnurlOS/"><img src="https://img.shields.io/badge/Try_the_mockup-in_your_browser-1f7a3a?style=for-the-badge" height="34" alt="Try the mockup in your browser"></a>&nbsp;
+  <a href="#where-it-is-now"><img src="https://img.shields.io/badge/Status-In_design-1a1c1a?style=for-the-badge" height="34" alt="Status: in design"></a>&nbsp;
+  <a href="https://github.com/tarikbc/KnurlOS/issues"><img src="https://img.shields.io/badge/Ideas-Tell_me-1a1c1a?style=for-the-badge" height="34" alt="Tell me your ideas in an issue"></a>
+</p>
 
-- **Your server.** It writes only its own files and never changes yours. Remove the panel, and your files, apps and shared folders still work.
-- **The truth.** It never says that all is well when it does not know.
-- **Safe disks.** Your files are encrypted, so a stolen disk is only a disk.
-- **One disk or many.** It shows what happens to your files when a disk stops, before you choose.
+<p align="center">
+  <a href="#why-knurlos">Why KnurlOS</a> &nbsp;·&nbsp; <a href="#try-the-mockup">Try it</a> &nbsp;·&nbsp; <a href="#screens">Screens</a> &nbsp;·&nbsp;
+  <a href="#what-it-will-do">What it will do</a> &nbsp;·&nbsp; <a href="#where-it-is-now">Where it is now</a> &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Help</a>
+</p>
 
-The first code comes after the design is ready.
+<p align="center">
+  <a href="https://tarikbc.github.io/KnurlOS/"><img src="res/readme/hero.webp" width="860" alt="The KnurlOS mockup. On a computer: Everything is working, a metal plate with a gauge for each of the two disks, the apps, and the backups of today. On a phone in front of it: a folder of photos"></a>
+</p>
+
+## Why KnurlOS
+
+The easy systems for home servers take the server away from you. They write over the settings you change, keep parts closed, or put them behind a paid edition. The open ones leave your server alone, but they expect an administrator. I want both: easy, and still my own Debian.
+
+- **It is your server.** KnurlOS writes only its own files and never changes yours. Remove it, and your files, apps and shared folders still work.
+- **It tells the truth.** Every number has a time, and "Everything is working" is never old news. If the panel does not know, it says so.
+- **A stolen disk is only a disk.** Your files are encrypted, and the key is in your head and on a paper, not on the server.
+- **One disk or many.** Before you choose, you see what happens to your files when a disk stops.
+- **For the family too.** They get the photos, the films and their folder, and never have to see the word "server".
+- **It stays out of the way.** An easy home system that I measured kept 3 GB of memory and most of a processor core for itself. The limit for KnurlOS is 60 MB and 1%.
+
+## Try the mockup
+
+[**tarikbc.github.io/KnurlOS**](https://tarikbc.github.io/KnurlOS/) is every screen in one page, on your phone or your computer. No server is behind it: the data is an example, and nothing that you type or upload leaves your browser. The bar at the top changes the situation, the number of disks and the theme.
+
+| Open | Try this |
+|---|---|
+| **[First setup](https://tarikbc.github.io/KnurlOS/?state=setup&disks=4)** | Choose "Start with empty disks", then tap a disk to stop it and see which files stay |
+| **[The power failed](https://tarikbc.github.io/KnurlOS/?state=locked)** | Type any passphrase and watch the disks open. Type "wrong" to see it fail |
+| **[A disk stopped](https://tarikbc.github.io/KnurlOS/?state=disk)** | Tap "Show me how", and the picture changes the disk before you do |
+| **[Files](https://tarikbc.github.io/KnurlOS/?tab=files)** | Drag, rename, delete and undo. On a computer, press Space to look at a photo |
+| **[Apps](https://tarikbc.github.io/KnurlOS/?tab=apps)** | Update Immich, and see which app uses the memory |
+| **[Hermes](https://tarikbc.github.io/KnurlOS/?tab=hermes)** | Ask it to restart Immich. It has to wait for your slide |
+
+## Screens
+
+<div align="center">
+
+<table>
+<tr><td align="center"><img src="res/readme/files.webp" width="400" alt="Files on a computer: the places at the left, a folder of films in the middle, and one film at the right with its player, its actions and its older versions"><br><sub>Your files, with older versions and an undo</sub></td><td align="center"><img src="res/readme/disks.webp" width="400" alt="Disks: a server with four disks, and a picture of six files on them. Disk 2 is stopped in the picture, and it says: All files are still here"><br><sub>Stop a disk in the picture, before one stops in the server</sub></td></tr>
+<tr><td align="center"><img src="res/readme/apps.webp" width="400" alt="Apps: a bar shows how much memory each app uses. Immich is open at the right, with its update, its state and the last lines of its log"><br><sub>Your apps, and what each one costs</sub></td><td align="center"><img src="res/readme/hermes.webp" width="400" alt="Hermes: it read the state and the log of Immich, and asks to restart it. A slide waits for the answer. The jobs are at the right"><br><sub>Hermes asks, and you decide</sub></td></tr>
+</table>
+
+<table>
+<tr><td align="center"><img src="res/readme/setup.webp" width="190" alt="First setup on a phone: keep the files or start with empty disks, then two copies, three copies or one copy, each with the space it gives"><br><sub>The first setup</sub></td><td align="center"><img src="res/readme/locked.webp" width="190" alt="The disks are locked: the power failed at 11:20 and the server started again. A field for the disk passphrase"><br><sub>Unlock after a power cut</sub></td><td align="center"><img src="res/readme/disk.webp" width="190" alt="One disk stopped: your files are safe on disk 1. A list of what has no copy in the cloud, and a key: Show me how"><br><sub>A disk stopped</sub></td><td align="center"><img src="res/readme/net.webp" width="190" alt="Network: at home, Meshnet and Tailscale with a light for each, the safe address, and the devices that can enter"><br><sub>Who can reach the server</sub></td></tr>
+</table>
+
+<img src="res/readme/theme.webp" width="600" alt="The Home screen, half in light and half in dark"><br>
+<sub>Light and dark</sub>
+
+</div>
+
+## What it will do
+
+This is version 1, as I have designed it.
+
+- **Install with one command** on a clean Debian 13, then finish on your phone. The setup asks one question on each screen, and erases nothing before the last one.
+- **Keep the files you have.** Coming from another system, the disks open read-only first. Your files stay where they are.
+- **Encrypted disks** that open with one passphrase, and a recovery key for your paper. The server tests every month that the key still works.
+- **Two copies, three copies or one,** on disks of different sizes. Add a disk, change a small one for a larger one, or change the layout later.
+- **When a disk stops,** you see which one it is, its serial number, what is safe, what has no other copy, and how to change it.
+- **Your files in the browser:** photos, films and music play there, uploads go on where they stopped, and you find a file by its name as you type.
+- **Older versions and a trash:** every hour for a day, every day for a month, every month for half a year.
+- **Shared folders** for Mac, Windows and Linux, with Time Machine.
+- **Apps as normal Compose files.** Before you add one, you see its memory and the folders it can open. If an update does not start, the old version comes back by itself.
+- **Virtual machines:** see them, start them, stop them and copy them.
+- **From anywhere, without an open port:** Meshnet or Tailscale, connected and managed in the panel.
+- **A safe address** with a real certificate, for Face ID and alerts, the same at home and away.
+- **Cloud backup** that is encrypted before it leaves, to Backblaze B2, S3 or another computer. It shows the price for a month, what is not in it, and a test that gets three files back.
+- **Alerts only when you must do something,** and one from outside when the server is silent, because a server without power cannot call you.
+- **People:** each one with their own folders and apps.
+- **Hermes, if you want it.** [Hermes Agent](https://github.com/NousResearch/hermes-agent) can look, find and suggest. The panel holds the limits: it asks before it changes something, and it can never erase a disk or see your passphrase.
+- **Remove it** with `apt remove knurlos`. A text file on the disks explains how to open them by hand.
+
+## Light by design
+
+The rule: nothing works when nobody asks. These limits will be tests, so a change that breaks one does not go in.
+
+| When nothing happens | Limit |
+|---|---|
+| Memory | less than 60 MB |
+| Processor | less than 1% of one core |
+| Disks | KnurlOS never wakes them |
+| Home, in your network | open in less than a second |
+
+Only two small programs always run. The one that needs root starts when it is needed, has a fixed list of actions, and ends. There is no database server and no search service: on the Intel N150 in my server, looking through 500,000 file names takes 15 ms.
+
+## What it will run on
+
+Debian 13 on a 64-bit PC with 2 GB of memory or more, and a disk for your files. It does not matter who made the computer: every server gets the same panel, with one gauge for each disk.
+
+## Where it is now
+
+The design is done and the first screens are drawn. Next comes the code, in this order. Each part ends with something that a person can use.
+
+| | Part | Done when |
+|---|---|---|
+| 0 | **Base** | It installs on a clean Debian and shows the sign-in |
+| 1 | **See** | The panel shows a real server for a week and is never wrong |
+| 2 | **Unlock** | After a power cut, I open the disks from my phone, away from home |
+| 3 | **Disks and setup** | Every test with a pulled disk, a power cut and a full disk passes |
+| 4 | **Files** | My family uses only the panel for a week |
+| 5 | **Apps, machines and network** | Ten apps update and go back without SSH |
+| 6 | **Backup and Hermes** | A full folder comes back from the cloud |
+| 7 | **For everybody** | A stranger installs it without a question |
+
+What helps me most now is [an issue](https://github.com/tarikbc/KnurlOS/issues): what you want from a home server, what annoys you in the one you have, or what is not clear in the mockup. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest, and [`mockup/`](mockup/) has the source of the screens.
+
+## The name
+
+<img align="right" src="res/readme/screw.webp" width="120" alt="A black knurled thumbscrew">
+
+A **knurl** is the pattern of small ridges on a metal knob, so your fingers can turn it. The disks in my server are held by black screws with a knurl, and I open them without a tool. That is what I want from the whole system: you can open it with your own hands.
+
+The screws are in the panel too. They show how full a disk is, and they are the knob on every slide and switch.
+
+## Credits
+
+KnurlOS will stand on other people's work: **[Debian](https://www.debian.org)**, **[Btrfs](https://btrfs.readthedocs.io)** and **[cryptsetup](https://gitlab.com/cryptsetup/cryptsetup)** for the disks, **[Samba](https://www.samba.org)** for the shared folders, **[Docker](https://www.docker.com)** for the apps, **[libvirt](https://libvirt.org)** for the machines, **[restic](https://restic.net)** for the backup, and **[Cockpit](https://cockpit-project.org)** for the rare tasks. It is based on Debian, and the Debian project is not part of it.
+
+The typeface is **[Barlow](https://github.com/jpt/barlow)** by Jeremy Tribby. Most app logos in the mockup come from **[Simple Icons](https://simpleicons.org)**. Logos and names belong to their owners and are here only to name each app.
 
 ## License
 
 The source of KnurlOS is public, under the [PolyForm Shield License 1.0.0](LICENSE). You can use it at home or at work, read it, change it and share it. You cannot sell it or publish a product that competes with it, not even for free. This is not an open source license.
 
 If I ever stop KnurlOS, the license lets others continue it. A home server should not depend on one person.
-
-Ideas and changes are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
