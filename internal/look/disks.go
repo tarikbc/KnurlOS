@@ -4,11 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -67,11 +65,7 @@ func (s source) lsblk(ctx context.Context) ([]byte, error) {
 	if s != "/" {
 		return os.ReadFile(s.path("lsblk"))
 	}
-	cmd := exec.CommandContext(ctx, "lsblk", "--json", "--bytes", "--output", "NAME,KNAME,MAJ:MIN,TYPE,SIZE,MODEL,SERIAL,WWN,ROTA,TRAN,FSTYPE,LABEL,UUID")
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	cmd.WaitDelay = time.Second
-	out, err := cmd.Output()
-	return out, errors.Join(err, ctx.Err())
+	return output(ctx, "lsblk", "--json", "--bytes", "--output", "NAME,KNAME,MAJ:MIN,TYPE,SIZE,MODEL,SERIAL,WWN,ROTA,TRAN,FSTYPE,LABEL,UUID")
 }
 
 // space gives the used bytes and the bytes that a normal user can write.

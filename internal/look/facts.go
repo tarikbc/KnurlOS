@@ -6,6 +6,7 @@ package look
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -84,9 +85,11 @@ type Disk struct {
 	Device string `json:"-"` // "sda". It can change at each start, so it is never shown and never kept
 }
 
-// Health is what the disk says about itself. 0 for a temperature: not known.
+// Health is what the disk says about itself. 0 for a temperature: not known. A
+// disk without such values, for example a built-in card, has no Health at all.
 type Health struct {
-	Asleep    bool   `json:"asleep"` // then the other values are empty
+	Problem   string `json:"problem"` // "timeout" or "unreadable": it should have values
+	Asleep    bool   `json:"asleep"`  // then the other values are empty
 	Failing   bool   `json:"failing"`
 	Temp      int    `json:"temp"`
 	TempLimit int    `json:"tempLimit"`
@@ -112,6 +115,8 @@ type App struct {
 	Memory     uint64    `json:"memory"`
 	Ports      []int     `json:"ports"` // open to the network, TCP
 	Containers []string  `json:"containers"`
+
+	Speaker string `json:"-"` // the container whose lines say most about the state
 }
 
 // Machine is a virtual machine of libvirt.
@@ -134,6 +139,14 @@ type Job struct {
 	Every  time.Duration `json:"every"`
 	Files  uint64        `json:"files"`
 	Bytes  uint64        `json:"bytes"`
+}
+
+// HideOurs takes away a fault that is not one of the owner: we brought smartd,
+// and it ends with a fault if no disk has health values.
+func (f *Facts) HideOurs() {
+	if len(f.Health.Values) == 0 {
+		f.Services.Values = slices.DeleteFunc(f.Services.Values, func(s string) bool { return s == "smartmontools" || s == "smartd" })
+	}
 }
 
 // newPart gives the values, or why there are none.

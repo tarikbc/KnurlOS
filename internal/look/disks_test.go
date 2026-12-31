@@ -224,7 +224,7 @@ func TestSystemDisk(t *testing.T) {
 }
 
 func TestOutsideDisk(t *testing.T) {
-	root := server(t, "usb")
+	root := server(t, "usb", "ext4 /dev/sda1", "ext4 /dev/root") // then only the number says which one it is
 	s := dataOf(t, root)
 	if s.Path != "/media/usb disk" || s.Name != "Holiday photos" || s.Fixed || s.ReadOnly {
 		t.Errorf("%+v", s)
@@ -296,12 +296,13 @@ func TestBtrfsFaults(t *testing.T) {
 	}
 }
 
-// Another file system on the same path hides the first one.
+// Another file system on the same path hides the first one. Its space would be
+// the space of the other one.
 func TestHiddenMount(t *testing.T) {
 	root := server(t, "one-ext4")
-	put(t, root, "proc/self/mountinfo", "22 1 179:2 / / rw - ext4 /dev/mmcblk0p2 rw\n30 22 179:2 / /media/films rw - ext4 /dev/mmcblk0p2 rw\n31 30 8:1 / /media/films rw - ext4 /dev/sda1 rw\n")
-	if s := dataOf(t, root); s.Path != "/media/films" || s.Free != 1e12/4096*4096 {
-		t.Errorf("%+v", s)
+	put(t, root, "proc/self/mountinfo", "22 1 179:2 / / rw - ext4 /dev/mmcblk0p2 rw\n30 22 8:1 / /media/films rw - ext4 /dev/sda1 rw\n31 30 179:2 / /media/films rw - ext4 /dev/mmcblk0p2 rw\n")
+	if storages, _ := disksOf(t, root); len(storages) != 1 || !storages[0].System {
+		t.Errorf("%+v", storages)
 	}
 }
 
