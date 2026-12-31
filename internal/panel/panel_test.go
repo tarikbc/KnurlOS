@@ -87,7 +87,9 @@ func TestAskCode(t *testing.T) {
 		t.Fatalf("%q, %v, %v", code, owner, err)
 	}
 	body := fmt.Sprintf(`{"code":%q,"name":"João","password":"correct horse"}`, code)
-	a, err := r.client("panel.sock").Post("http://panel/api/setup", "application/json", strings.NewReader(body))
+	q, _ := http.NewRequest("POST", "http://panel/api/setup", strings.NewReader(body))
+	q.Header.Set("X-Forwarded-For", "192.0.2.1") // as the gate does it
+	a, err := r.client("panel.sock").Do(q)
 	if err != nil || a.StatusCode != 201 {
 		t.Fatalf("%v, %v", a, err)
 	}

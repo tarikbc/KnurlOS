@@ -59,7 +59,12 @@ func post(t *testing.T, runDir, path, body string) int {
 		return new(net.Dialer).DialContext(ctx, "unix", filepath.Join(runDir, "panel.sock"))
 	}}}
 	defer c.CloseIdleConnections()
-	a, err := c.Post("http://panel"+path, "application/json", strings.NewReader(body))
+	r, err := http.NewRequest("POST", "http://panel"+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Header.Set("X-Forwarded-For", "192.0.2.1") // as the gate does it
+	a, err := c.Do(r)
 	if err != nil {
 		t.Fatal(err)
 	}

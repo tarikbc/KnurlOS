@@ -25,13 +25,14 @@ const (
 
 type api struct {
 	store *people.Store
-	limit *people.Limiter
+	limit *people.Limiter // for passwords
+	codes *people.Limiter // for codes: one address must not use up all tries
 }
 
 // Handler answers the requests that come from the gate. It trusts the address
 // in X-Forwarded-For, because only the gate can reach it.
 func Handler(s *people.Store, l *people.Limiter, files fs.FS) http.Handler {
-	a := &api{s, l}
+	a := &api{s, l, people.NewLimiter()}
 	calls := http.NewServeMux()
 	calls.HandleFunc("GET /api/state", a.state)
 	calls.HandleFunc("POST /api/setup/check", a.setupCheck)
@@ -176,6 +177,37 @@ func sendState(w http.ResponseWriter, status int, p *people.Person) {
 	send(w, status, answer)
 }
 
+// take asks the limiter for one try. If there is none now, it answers and gives
+// false. Call the function that comes back when the try was not a wrong one.
+func take(w http.ResponseWriter, r *http.Request, l *people.Limiter) (giveBack func(), ok bool) {
+	from, err := netip.ParseAddr(r.Header.Get("X-Forwarded-For"))
+	if err != nil {
+		send(w, http.StatusBadRequest, failure{Error: "bad_request"})
+		return nil, false
+	}
+	if wait := l.Take(from); wait > 0 {
+		send(w, http.StatusTooManyRequests, failure{Error: "wait", Seconds: int(math.Ceil(wait.Seconds()))})
+		return nil, false
+	}
+	return func() { l.Right(from) }, true
+}
+
+// tryCode runs a call that needs a code. It answers if the call fails.
+func (a *api) tryCode(w http.ResponseWriter, r *http.Request, call func() error) bool {
+	giveBack, ok := take(w, r, a.codes)
+	if !ok {
+		return false
+	}
+	err := call()
+	if _, wrong := errors.AsType[*people.CodeError](err); !wrong {
+		giveBack()
+	}
+	if err != nil {
+		fail(w, r, err)
+	}
+	return err == nil
+}
+
 func (a *api) state(w http.ResponseWriter, r *http.Request) {
 	has, err := a.store.HasOwner(r.Context())
 	if err != nil {
@@ -202,11 +234,9 @@ func (a *api) setupCheck(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &in) {
 		return
 	}
-	if err := a.store.CheckCode(r.Context(), in.Code); err != nil {
-		fail(w, r, err)
-		return
+	if a.tryCode(w, r, func() error { return a.store.CheckCode(r.Context(), in.Code) }) {
+		send(w, http.StatusNoContent, nil)
 	}
-	send(w, http.StatusNoContent, nil)
 }
 
 func (a *api) setup(w http.ResponseWriter, r *http.Request) {
@@ -214,12 +244,13 @@ func (a *api) setup(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &in) {
 		return
 	}
-	p, err := a.store.CreateOwner(r.Context(), in.Code, in.Name, in.Password)
-	if err != nil {
-		fail(w, r, err)
-		return
+	var p people.Person
+	if a.tryCode(w, r, func() (err error) {
+		p, err = a.store.CreateOwner(r.Context(), in.Code, in.Name, in.Password)
+		return err
+	}) {
+		a.enter(w, r, http.StatusCreated, p)
 	}
-	a.enter(w, r, http.StatusCreated, p)
 }
 
 func (a *api) signIn(w http.ResponseWriter, r *http.Request) {
@@ -227,13 +258,8 @@ func (a *api) signIn(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &in) {
 		return
 	}
-	from, err := netip.ParseAddr(r.Header.Get("X-Forwarded-For"))
-	if err != nil {
-		send(w, http.StatusBadRequest, failure{Error: "bad_request"})
-		return
-	}
-	if wait := a.limit.Take(from); wait > 0 {
-		send(w, http.StatusTooManyRequests, failure{Error: "wait", Seconds: int(math.Ceil(wait.Seconds()))})
+	giveBack, ok := take(w, r, a.limit)
+	if !ok {
 		return
 	}
 	p, err := a.store.SignIn(r.Context(), in.Name, in.Password)
@@ -241,7 +267,7 @@ func (a *api) signIn(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	a.limit.Right(from)
+	giveBack()
 	a.enter(w, r, http.StatusOK, p)
 }
 
@@ -250,12 +276,13 @@ func (a *api) reset(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &in) {
 		return
 	}
-	p, err := a.store.ResetOwner(r.Context(), in.Code, in.Password)
-	if err != nil {
-		fail(w, r, err)
-		return
+	var p people.Person
+	if a.tryCode(w, r, func() (err error) {
+		p, err = a.store.ResetOwner(r.Context(), in.Code, in.Password)
+		return err
+	}) {
+		a.enter(w, r, http.StatusOK, p)
 	}
-	a.enter(w, r, http.StatusOK, p)
 }
 
 func (a *api) signOut(w http.ResponseWriter, r *http.Request) {

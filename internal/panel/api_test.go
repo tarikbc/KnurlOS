@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -148,7 +149,7 @@ func TestSetupCheck(t *testing.T) {
 	code := s.code()
 	s.send("POST", "/api/setup/check", `{"code":"`+code+`"}`).want(t, 204, "").noSession(t)
 	for left := 9; left >= 0; left-- {
-		a := s.send("POST", "/api/setup/check", `{"code":"`+wrong(code)+`"}`)
+		a := s.send("POST", "/api/setup/check", `{"code":"`+wrong(code)+`"}`, "X-Forwarded-For: 192.0.2."+strconv.Itoa(10+left))
 		if a.Code != 403 || a.body["error"] != "code_wrong" || a.body["left"] != float64(left) {
 			t.Fatalf("got %d %v, want %d left", a.Code, a.body, left)
 		}
@@ -335,5 +336,44 @@ func TestScreensComeFromTheFiles(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest("GET", "https://nas.local/", nil))
 	if b, _ := io.ReadAll(w.Body); w.Code != 200 || string(b) != "<p>hello" {
 		t.Fatalf("%d %q", w.Code, b)
+	}
+}
+
+// One device at home must not use up all tries of a code while the owner types it.
+func TestOneAddressCannotKillACode(t *testing.T) {
+	t.Parallel()
+	for _, call := range []string{"/api/setup/check", "/api/setup", "/api/reset"} {
+		s := newServer(t)
+		if call == "/api/reset" {
+			s.withOwner()
+		}
+		code := s.code()
+		body := func(code string) string { return `{"code":"` + code + `","name":"João","password":"new password"}` }
+		for range 5 {
+			if a := s.send("POST", call, body(wrong(code))); a.Code != 403 {
+				t.Fatalf("%s: %d %v", call, a.Code, a.body)
+			}
+		}
+		for range 10 {
+			s.send("POST", call, body(wrong(code))).want(t, 429, `{"error":"wait","seconds":30}`)
+		}
+		if a := s.send("POST", call, body(code), "X-Forwarded-For: 192.0.2.2"); a.Code >= 300 {
+			t.Fatalf("%s: the owner gets %d %v", call, a.Code, a.body)
+		}
+	}
+}
+
+// Only a wrong code is a wrong try. A short password or a double tap is not.
+func TestOtherMistakesCostNoTry(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	code := s.code()
+	for range 7 {
+		s.send("POST", "/api/setup/check", `{"code":"`+code+`"}`).want(t, 204, "")
+		s.send("POST", "/api/setup", `{"code":"`+code+`","name":"João","password":"short"}`).want(t, 400, `{"error":"password_short"}`)
+	}
+	s.withOwner()
+	for range 7 {
+		s.send("POST", "/api/reset", `{"code":"ABC-DEF","password":"new password"}`).want(t, 410, `{"error":"code_dead"}`)
 	}
 }
