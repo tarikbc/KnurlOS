@@ -1,0 +1,164 @@
+/* The design system: aluminium, black slots, knurled screws and small lights.
+   Round ends are to touch, square corners are to read. Colour is light. */
+
+@font-face { font-family: Barlow; font-weight: 400; font-display: swap; src: url(fonts/barlow-Regular.woff2) format("woff2") }
+@font-face { font-family: Barlow; font-weight: 500; font-display: swap; src: url(fonts/barlow-Medium.woff2) format("woff2") }
+@font-face { font-family: Barlow; font-weight: 600; font-display: swap; src: url(fonts/barlow-SemiBold.woff2) format("woff2") }
+
+/* ---------- Tokens ---------- */
+
+:root {
+  color-scheme: light dark;
+  /* material */
+  --shelf: #e7e8e8; --alloy-hi: #dfe1e2; --edge: #f8f9f9; --raise: #f1f2f2;
+  --black: #17181a; --black-hi: #34373a; --black-in: #0a0b0b;
+  /* ink */
+  --ink: #16181a; --ink-2: #4c5256; --on-black: #f0f2f2; --fault: #a3200c;
+  --groove: rgba(22, 24, 26, .17); --glint: rgba(255, 255, 255, .7); --drop: rgba(30, 34, 38, .34);
+  --key: var(--black); --key-ink: var(--on-black); --key-hi: var(--black-hi);
+  --second: linear-gradient(180deg, var(--raise), var(--alloy-hi));
+  --second-edge: inset 0 1px 0 var(--edge), 0 0 0 1px var(--groove), 0 2px 3px -1px color-mix(in srgb, var(--drop) 60%, transparent);
+  --slot-edge: 0 1px 0 var(--edge);
+  --rim: #1b1d1f; --teeth: #51565a;
+  /* light. --halo is how far it spreads: 0 in daylight, 1 at night */
+  --green: #5fe36a; --amber: #ffa21f; --red: #ff4a2b; --dark-led: #3a3e41; --halo: 0;
+  /* shape and space */
+  --plate: 6px; --round: 999px; --gutter: 20px;
+  --settle: cubic-bezier(.2, .9, .25, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --shelf: #101112; --alloy-hi: #4b5054; --edge: #7d848a; --raise: #282b2e;
+    --black: #0c0d0e; --black-hi: #33373a; --black-in: #030303;
+    --ink: #eff1f1; --ink-2: #a4abaf; --fault: #ff8a72;
+    --groove: rgba(0, 0, 0, .75); --glint: rgba(255, 255, 255, .085); --drop: rgba(0, 0, 0, .8);
+    --key: #dcdfe0; --key-ink: #131516; --key-hi: #fff;
+    --second: linear-gradient(180deg, #303437, #232629);
+    --second-edge: inset 0 1px 0 rgba(255, 255, 255, .14), 0 0 0 1px #000, 0 2px 4px #000;
+    --slot-edge: 0 1px 0 rgba(255, 255, 255, .2);
+    --rim: #26292c; --teeth: #6a7176;
+    --dark-led: #2c2f32; --halo: 1;
+  }
+}
+
+*, ::before, ::after { box-sizing: border-box }
+body, h1, p { margin: 0 }
+button, input { font: inherit; color: inherit; letter-spacing: inherit }
+button { appearance: none; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; touch-action: manipulation }
+:focus { outline: none }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px }
+h1:focus-visible { outline: none } /* the focus is there only so that a screen reader starts there */
+
+body {
+  color: var(--ink); background: var(--shelf);
+  font: 400 16px/1.4 Barlow, system-ui, sans-serif; font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
+}
+.defs { position: absolute }
+.noscript { padding: 26px var(--gutter) }
+
+/* ---------- Type ---------- */
+
+h1 { font-size: 31px; line-height: 35px; font-weight: 500; letter-spacing: -.012em; text-wrap: balance; overflow-wrap: anywhere }
+.lead { display: flex; gap: 10px; margin-top: 4px; max-width: 44ch; font-size: 17px; line-height: 24px; color: var(--ink-2); text-wrap: pretty }
+.lead .led { margin-top: 5.5px }
+.small { font-size: 14.5px; line-height: 20px; color: var(--ink-2); text-wrap: pretty }
+
+/* ---------- A light ---------- */
+
+.led { flex: none; position: relative; width: 7px; height: 13px; border-radius: 2.5px; background: var(--black-in); box-shadow: 0 1px 0 var(--glint) }
+.led::before { content: ""; position: absolute; inset: 1.5px; border-radius: 1.2px; background: var(--dark-led) }
+.led:is(.ok, .warn, .bad)::before {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c) 55%, #fff) 0, var(--c) 45%);
+  box-shadow: 0 0 calc(3px + 7px * var(--halo)) color-mix(in srgb, var(--c) calc(45% + 35% * var(--halo)), transparent);
+}
+.led.ok { --c: var(--green) }
+.led.warn { --c: var(--amber) }
+.led.bad { --c: var(--red) }
+
+/* ---------- A thumbscrew ---------- */
+
+.knob { position: relative; display: block; width: var(--d); height: var(--d); flex: none }
+.knob::before { content: ""; position: absolute; inset: 4% 0 -8%; border-radius: 50%; background: var(--drop); filter: blur(calc(var(--d) * .09)); opacity: .85 }
+.knob svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible }
+.k-rim { fill: var(--rim) }
+.k-teeth { stroke: var(--teeth); stroke-width: 3.1; stroke-linecap: round }
+.k-cross { stroke: #050506; stroke-width: 6.5; stroke-linecap: round; fill: none }
+.k-cross2 { stroke: rgba(255, 255, 255, .16); stroke-width: 1.6; fill: none }
+.k-ring { fill: none; stroke: rgba(255, 255, 255, .13); stroke-width: 1.4 }
+
+.mark { --d: 40px; display: flex; align-items: center; gap: 12px; margin-bottom: 34px; font-weight: 600; font-size: 21px; line-height: 26px; letter-spacing: -.01em }
+
+/* ---------- A slot ---------- */
+
+.slot { display: flex; align-items: center; position: relative; border-radius: var(--round); background: var(--black-in); box-shadow: inset 0 1.5px 2px #000, var(--slot-edge) }
+
+.steps { --d: 27px; display: flex; align-items: center; gap: 16px; min-height: 27px; margin-bottom: 22px }
+.steps .slot { flex: 1; max-width: 300px; height: 9px; container-type: inline-size }
+.steps .slot > * { --x: max(var(--d) + 1px, (100cqi - var(--d)) * var(--at)) }
+.steps .knob { position: absolute; left: 0; top: calc(50% - var(--d) / 2) }
+.steps .knob:last-child { transform: translateX(var(--x)) }
+.steps .rail { position: absolute; left: 13px; top: calc(50% - 1px); width: var(--x); height: 2px; border-radius: 2px; background: linear-gradient(90deg, #8f969a, #f4f6f6) }
+
+.field label { display: block; font-weight: 600 }
+.field .slot { height: 56px; margin-top: 8px; padding: 0 8px 0 24px; transition: box-shadow .15s }
+.field .slot:focus-within { box-shadow: inset 0 1.5px 2px #000, 0 0 0 2px var(--shelf), 0 0 0 4px var(--ink) }
+.field + .field { margin-top: 18px }
+.field + .small { margin-top: 12px }
+.field input { flex: 1; min-width: 0; height: 100%; padding: 0; background: none; border: 0; border-radius: 0; font-size: 18px; color: var(--on-black); caret-color: var(--green) }
+.field input:focus-visible { outline: none }
+.field input:-webkit-autofill { -webkit-text-fill-color: var(--on-black); transition: background-color 1e6s }
+.field input[type=password]:not(:placeholder-shown) { font-family: system-ui, sans-serif; font-size: 24px; letter-spacing: .08em }
+.field .code { text-transform: uppercase; letter-spacing: .12em }
+.field button { height: 40px; padding: 0 16px; border-radius: var(--round); font-weight: 600; font-size: 15px; color: var(--on-black) }
+.field button:focus-visible { outline-color: var(--on-black); outline-offset: -2px }
+
+/* ---------- Keys ---------- */
+
+.keys { display: grid; gap: 12px; margin-top: 22px }
+.key {
+  display: flex; align-items: center; justify-content: center; width: 100%; min-height: 54px; padding: 0 24px; border-radius: var(--round);
+  font-weight: 600; font-size: 17px; text-align: center; color: var(--key-ink); background: linear-gradient(180deg, var(--key-hi), var(--key) 38%);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--key-hi) 80%, #fff), 0 0 0 1px rgba(0, 0, 0, .5), 0 2px 3px -1px var(--drop), 0 7px 14px -8px var(--drop);
+  transition: transform .22s var(--settle), box-shadow .22s, filter .22s;
+}
+.key.second { color: var(--ink); background: var(--second); box-shadow: var(--second-edge) }
+.key:active { transform: translateY(1.5px) scale(.994); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35), 0 0 0 1px rgba(0, 0, 0, .4); transition-duration: 70ms }
+.key[aria-disabled=true] { cursor: default; filter: saturate(0) opacity(.55); transform: none }
+.link { display: flex; align-items: center; gap: 7px; min-height: 44px; margin-top: 10px; font-weight: 600; font-size: 15px }
+.arrow { width: 7px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
+@media (hover: hover) {
+  .key:not([aria-disabled=true]):hover { filter: brightness(1.05) }
+  .link:hover { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px }
+}
+
+/* ---------- What the panel says ---------- */
+
+.problem, .notice { display: flex; gap: 10px; margin-top: 12px; font-weight: 500 }
+.problem { color: var(--fault) }
+.problem:has(.warn) { color: inherit }
+.problem:empty { margin: 0 }
+.problem .led, .notice .led { margin-top: 5px }
+.problem span, .notice span { text-wrap: balance }
+.command { margin-top: 14px; padding: 13px 18px; border-radius: var(--plate); color: #131516; background: #f6f6f4; box-shadow: 0 0 0 1px var(--groove), 0 6px 14px -8px var(--drop) }
+.command code { font: 500 16.5px/22px ui-monospace, "SF Mono", Menlo, Consolas, monospace; user-select: all; -webkit-user-select: all }
+
+/* ---------- A screen, phone first ---------- */
+
+.page { max-width: 470px; margin: 0 auto; padding: calc(26px + env(safe-area-inset-top)) var(--gutter) calc(34px + env(safe-area-inset-bottom)) }
+.form { margin-top: 24px }
+.keys + .small { margin-top: 12px }
+.forward { --from: 14px }
+.backward { --from: -14px }
+.forward, .backward { animation: swap .16s ease-out }
+@keyframes swap { from { opacity: 0; transform: translateX(var(--from)) } }
+
+@media (min-width: 860px) {
+  .page { max-width: 440px; padding-top: 12vh }
+  h1 { font-size: 38px; line-height: 44px }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition-duration: .01ms !important }
+}

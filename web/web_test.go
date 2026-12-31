@@ -1,0 +1,200 @@
+package web
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/tarikbc/KnurlOS/words"
+)
+
+func packed(text string) []byte {
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	io.WriteString(z, text)
+	z.Close()
+	return b.Bytes()
+}
+
+func site() fstest.MapFS {
+	return fstest.MapFS{
+		".gitkeep":                 {},
+		"index.html":               {Data: []byte("page")},
+		"index.html.gz":            {Data: packed("page")},
+		"a/0123456789ab/app.js":    {Data: []byte("script")},
+		"a/0123456789ab/app.js.gz": {Data: packed("script")},
+		"a/0123456789ab/f/x.woff2": {Data: []byte("font")},
+	}
+}
+
+func ask(h http.Handler, method, path string, headers ...string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, "https://nas.local"+path, nil)
+	for _, line := range headers {
+		k, v, _ := strings.Cut(line, ": ")
+		r.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func TestCacheHeaders(t *testing.T) {
+	h := Handler(site())
+	for path, want := range map[string][3]string{
+		"/":                         {"page", "no-cache", "text/html; charset=utf-8"},
+		"/a/0123456789ab/app.js":    {"script", "public, max-age=31536000, immutable", "text/javascript; charset=utf-8"},
+		"/a/0123456789ab/f/x.woff2": {"font", "public, max-age=31536000, immutable", "font/woff2"},
+	} {
+		w := ask(h, "GET", path)
+		got := [3]string{w.Body.String(), w.Header().Get("Cache-Control"), w.Header().Get("Content-Type")}
+		if w.Code != 200 || got != want {
+			t.Errorf("%s: %d %q", path, w.Code, got)
+		}
+	}
+}
+
+func TestCompressedOnlyIfTheBrowserTakesIt(t *testing.T) {
+	h := Handler(site())
+	for _, path := range []string{"/", "/a/0123456789ab/app.js"} {
+		plain, small := ask(h, "GET", path), ask(h, "GET", path, "Accept-Encoding: br, gzip")
+		if plain.Header().Get("Content-Encoding") != "" || small.Header().Get("Content-Encoding") != "gzip" {
+			t.Errorf("%s: %v and %v", path, plain.Header(), small.Header())
+		}
+		z, err := gzip.NewReader(small.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := io.ReadAll(z); string(b) != plain.Body.String() {
+			t.Errorf("%s: %q and %q", path, b, plain.Body)
+		}
+		if plain.Header().Get("Vary") != "Accept-Encoding" || small.Header().Get("Vary") != "Accept-Encoding" {
+			t.Errorf("%s: no Vary", path)
+		}
+		if refused := ask(h, "GET", path, "Accept-Encoding: gzip;q=0"); refused.Header().Get("Content-Encoding") != "" {
+			t.Errorf("%s: gzip for a browser that refuses it", path)
+		}
+	}
+	if w := ask(h, "GET", "/a/0123456789ab/f/x.woff2", "Accept-Encoding: gzip"); w.Header().Get("Content-Encoding") != "" || w.Body.String() != "font" {
+		t.Errorf("the font: %v", w.Header())
+	}
+}
+
+func TestUnchangedPageIsNotSentAgain(t *testing.T) {
+	h := Handler(site())
+	tag := ask(h, "GET", "/").Header().Get("ETag")
+	if w := ask(h, "GET", "/", "If-None-Match: "+tag); tag == "" || w.Code != 304 || w.Body.Len() != 0 {
+		t.Fatalf("%q: %d", tag, w.Code)
+	}
+	if small := ask(h, "GET", "/", "Accept-Encoding: gzip").Header().Get("ETag"); small == tag {
+		t.Fatal("two different answers have the same tag")
+	}
+}
+
+func TestOtherPaths(t *testing.T) {
+	h := Handler(site())
+	for _, path := range []string{"/x", "/a/", "/a/0123456789ab/", "/.gitkeep", "/index.html.gz", "/a/0123456789ab/app.js.gz", "/a/0123456789ab/none.js", "/a/../index.html"} {
+		if w := ask(h, "GET", path); w.Code != 404 {
+			t.Errorf("%s: %d %q", path, w.Code, w.Body)
+		}
+	}
+	if w := ask(h, "POST", "/"); w.Code != 405 {
+		t.Errorf("POST: %d", w.Code)
+	}
+	if w := ask(h, "HEAD", "/"); w.Code != 200 || w.Body.Len() != 0 {
+		t.Errorf("HEAD: %d", w.Code)
+	}
+}
+
+// A page that a browser kept from before an update asks for a folder that is gone.
+func TestOldVersionLoadsThePageAgain(t *testing.T) {
+	w := ask(Handler(site()), "GET", "/a/ba9876543210/app.js")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "location.reload()") || w.Header().Get("Cache-Control") != "no-store" ||
+		w.Header().Get("Content-Type") != "text/javascript; charset=utf-8" {
+		t.Fatalf("%d %v %s", w.Code, w.Header(), w.Body)
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	w := ask(Handler(site()), "GET", "/")
+	want := "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	if got := w.Header().Get("Content-Security-Policy"); got != want {
+		t.Errorf("%q", got)
+	}
+	if w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Errorf("%v", w.Header())
+	}
+}
+
+func TestWithoutTheScreens(t *testing.T) {
+	w := ask(Handler(fstest.MapFS{".gitkeep": {}}), "GET", "/")
+	if w.Code != 503 || !strings.Contains(w.Body.String(), "make web") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+// The first page with everything that it loads.
+func TestFirstPageIsSmall(t *testing.T) {
+	if _, err := fs.Stat(Files(), "index.html"); err != nil {
+		t.Skip("make web did not run")
+	}
+	sum := 0
+	fs.WalkDir(Files(), ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if _, err := fs.Stat(Files(), path+".gz"); err != nil && !strings.HasSuffix(path, ".txt.gz") {
+			i, _ := d.Info()
+			sum += int(i.Size())
+		}
+		return nil
+	})
+	if t.Logf("%d bytes", sum); sum == 0 || sum > 200*1000 {
+		t.Fatalf("%d bytes", sum)
+	}
+}
+
+// Each text is used, and each text that we use exists.
+func TestWords(t *testing.T) {
+	var all map[string]string
+	if err := json.Unmarshal(words.JSON, &all); err != nil {
+		t.Fatal(err)
+	}
+	used := map[string]bool{}
+	look := func(dir, ext string, form *regexp.Regexp) {
+		filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || filepath.Ext(path) != ext || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range form.FindAllStringSubmatch(string(b), -1) {
+				used[m[1]] = true
+				if _, ok := all[m[1]]; !ok {
+					t.Errorf("%s: %q is not in words/en.json", path, m[1])
+				}
+			}
+			return nil
+		})
+	}
+	look("src", ".js", regexp.MustCompile(`\bt\('([^']+)'`))
+	look("src", ".html", regexp.MustCompile(`\{\{t:([^}]+)\}\}`))
+	look("../cmd", ".go", regexp.MustCompile(`words\.T\("([^"]+)"`))
+	look("../internal", ".go", regexp.MustCompile(`words\.T\("([^"]+)"`))
+	for key := range all {
+		if !used[key] {
+			t.Errorf("nobody uses %q", key)
+		}
+	}
+}
