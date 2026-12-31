@@ -271,6 +271,11 @@ button.row:active::after { opacity: .08 }
 .tray.out { transform: none }
 .tray.drag { transition: none }
 .tray::backdrop { background: rgba(8, 9, 10, .46); animation: appear .28s }
+.tray.leaves { z-index: 6; animation: lighten .3s }
+@keyframes lighten {
+  from { box-shadow: inset 0 1px 0 var(--edge), 0 0 0 200vmax rgba(8, 9, 10, .46) }
+  to { box-shadow: inset 0 1px 0 var(--edge), 0 0 0 200vmax rgba(8, 9, 10, 0) }
+}
 .handle { display: grid; place-items: center; flex: none; height: 30px; touch-action: none; cursor: grab }
 .handle .slot { width: 46px; height: 6px }
 .inside { padding: 4px var(--gutter) calc(26px + env(safe-area-inset-bottom)); overflow: auto; overscroll-behavior: contain }

@@ -98,7 +98,7 @@ let trays = 0
 // tray shows details over the screen. close is what a person does: the key, a
 // tap beside it, or a pull down. It has to end with leave().
 export function tray(name, top, body, close) {
-  const id = `tray${++trays}`, back = document.activeElement
+  const id = `tray${++trays}`
   const handle = h('div', {class: 'handle', 'aria-hidden': 'true'}, h('span', {class: 'slot'}))
   const inside = h('div', {class: 'inside'}, h('div', {class: 'top'}, h('div', {id}, top), x(close)), body)
   const e = h('dialog', {class: 'tray', 'aria-labelledby': id}, handle, inside)
@@ -112,13 +112,16 @@ export function tray(name, top, body, close) {
   e.leave = () => {
     if (left) return
     left = true
-    e.classList.remove('out')
-    setTimeout(() => {
-      const mine = e.contains(document.activeElement) || document.activeElement == document.body
-      e.close()
-      e.remove()
-      if (mine && back?.isConnected) back.focus({preventScroll: true})
-    }, still.matches ? 0 : 300)
+    // From now on the page below it takes every tap, and has the focus again. It
+    // is still there to go down, from the place where a finger left it.
+    e.style.transform = getComputedStyle(e).transform
+    e.close()
+    e.inert = true
+    e.setAttribute('open', '')
+    void e.offsetHeight
+    e.style.transform = ''
+    e.classList.replace('out', 'leaves')
+    setTimeout(() => e.remove(), still.matches ? 0 : 300)
   }
   e.oncancel = event => {
     event.preventDefault()

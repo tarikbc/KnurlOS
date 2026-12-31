@@ -342,6 +342,31 @@ func TestBackAndReload(t *testing.T) {
 	d.wantPlace("#server")
 }
 
+// Somebody closes the details and taps something else at once. The details still
+// go down, but they must not take that tap.
+func TestTapWhileTheDetailsClose(t *testing.T) {
+	t.Parallel()
+	d := newSite(t).home()
+	d.click(`.bay:nth-child(2)`)
+	d.see("Serial number", "9PX4")
+	d.rests()
+	d.js("window.bay = document.querySelector('.bay')")
+	got := ask[string](d, `new Promise(done => {
+		const e = document.querySelector('dialog'), box = bay.getBoundingClientRect()
+		const leaves = () => {
+			if (e.isConnected && e.matches('.out')) return requestAnimationFrame(leaves)
+			const at = document.elementFromPoint(box.x + 20, box.y + 20)
+			done([e.isConnected && 'they still go down', at.closest('.bay') == bay ? 'the tap counts' : 'the tap is lost on ' + at.tagName, 'the focus is on ' + document.activeElement.className].join(', '))
+		}
+		document.querySelector('.x').click()
+		leaves()
+	})`)
+	if got != "they still go down, the tap counts, the focus is on bay" {
+		t.Error(got)
+	}
+	d.wait("the details stay", noTray)
+}
+
 // Somebody opens an address with details, so there is nothing to go back to.
 func TestAddressWithDetails(t *testing.T) {
 	t.Parallel()
