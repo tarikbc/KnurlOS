@@ -67,7 +67,11 @@ func (f *diskFixture) open(_ context.Context, revision string, secret []byte, de
 	f.requests.Add(1)
 	f.key.Store(string(secret))
 	f.degraded.Store(degraded)
-	f.change("opening")
+	if p.State == "resume" {
+		f.change("mount")
+	} else {
+		f.change("opening")
+	}
 	return *f.current.Load().Operation, nil
 }
 func (f *diskFixture) change(view string) {
@@ -101,7 +105,7 @@ func (f *diskFixture) change(view string) {
 		for i := 3; i <= 4; i++ {
 			p.Members = append(p.Members, unlock.Member{Number: i, Label: "4A6B", State: "closed"})
 		}
-	case "opening", "mount", "done", "stalled":
+	case "opening", "mount", "done", "stalled", "mixed", "resumeMount", "resumeStart":
 		p.Operation = op
 		p.State, op.State = "opening", "opening"
 		p.Members[0].State = "open"
@@ -109,6 +113,16 @@ func (f *diskFixture) change(view string) {
 			p.State, op.State = "mounting", "mounting"
 			p.Members[1].State = "open"
 			op.Member = 0
+		}
+		if view == "resumeMount" || view == "resumeStart" {
+			p.Revision = strings.Repeat("d", 64)
+			p.State, p.Mounted = "resume", view == "resumeStart"
+			op.State, op.Problem = "failed", "interrupted"
+		}
+		if view == "mixed" {
+			p.State, p.Mounted, op.State = "open", true, "failed"
+			p.Failed, p.Waiting = []string{"photos.service"}, []string{"files.service"}
+			op.Problem = "service_failed"
 		}
 		if view == "done" || view == "stalled" {
 			p.State, p.Mounted, op.State, p.Waiting = "open", true, "done", nil
@@ -423,5 +437,83 @@ func TestUnlockTimeoutResponse(t *testing.T) {
 	d.notSee("Disk passphrase")
 	if s.locks.requests.Load() != 1 {
 		t.Fatal("timeout repeated the operation")
+	}
+}
+
+func TestUnlockMixedServiceStates(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	s.locks.change("mixed")
+	d := s.home(still)
+	d.see("A service did not start", "photos.service Did not start", "files.service Waiting", "Check progress")
+	d.notSee("Your files are ready")
+	d.notSee("Disk passphrase")
+	d.notSee(allGood)
+}
+
+func TestUnlockResume(t *testing.T) {
+	for _, tc := range []struct{ view, lead, key string }{
+		{"resumeMount", "The disks are open. The server still needs to attach the file system.", "Attach the file system"},
+		{"resumeStart", "The server attached the file system. The services still need to start.", "Start the services"},
+	} {
+		t.Run(tc.view, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t)
+			s.locks.change(tc.view)
+			d := s.home(still)
+			d.see("Finish startup", tc.lead, tc.key, "Check progress")
+			d.notSee("Disk passphrase")
+			d.notSee("Use the recovery key")
+			d.notSee("Your files are ready")
+			if n := ask[int](d, "document.querySelectorAll('input[name=secret]').length"); n != 0 {
+				t.Fatal("asked for another disk key")
+			}
+			// Exercise a normal response before mounting and a dropped reply
+			// after mounting. Both must produce exactly one explicit request.
+			d.js(fmt.Sprintf(`const send=window.fetch; window.posts=[]; window.fetch=async(url,opts)=>{
+      const isResume=url=="/api/unlock" && opts.method=="POST"
+      if(isResume)window.posts.push(JSON.parse(opts.body))
+      const response=await send(url,opts)
+      if(isResume)window.resumeStatus=response.status
+      return isResume && %t ? new Response("",{status:504}) : response
+     }`, tc.view == "resumeStart"))
+			before := s.looks.Load()
+			d.tap("Check progress")
+			if ask[int](d, "window.posts.length") != 0 {
+				t.Fatal("manual check submitted a retry")
+			}
+			for end := time.Now().Add(4 * time.Second); s.looks.Load() == before; time.Sleep(25 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal("no status read")
+				}
+			}
+			if s.locks.requests.Load() != 0 {
+				t.Fatal("automatic retry")
+			}
+			d.tap(tc.key)
+			d.see("Checking the files")
+			if !ask[bool](d, `window.resumeStatus===202 && posts.length===1 && Object.keys(posts[0]).sort().join(',')==='degraded,kind,revision' && posts[0].kind==='resume' && posts[0].degraded===false && posts[0].revision==='d'.repeat(64)`) {
+				t.Fatal("unexpected retry body")
+			}
+			if s.locks.key.Load() != "" || s.locks.requests.Load() != 1 || s.locks.degraded.Load() {
+				t.Fatal("unexpected disk key or retry")
+			}
+			s.locks.change("done")
+			d.see("Your files are ready")
+		})
+	}
+}
+
+func TestUnlockStaleResume(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	s.locks.change("resumeStart")
+	d := s.home(still)
+	d.see("Start the services")
+	s.locks.change("locked")
+	d.tap("Start the services")
+	d.see("The disk list changed", "Disk passphrase")
+	if s.locks.requests.Load() != 0 {
+		t.Fatal("retried after the disks changed")
 	}
 }

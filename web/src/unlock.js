@@ -10,6 +10,8 @@ const key = (text, onclick) => h('div', {class: 'keys'}, h('button', {type: 'but
 const disk = n => t('disk.name', {n})
 const units = (names, light, text) => !!names?.length && list(names.map(name => row({before: only(light), title: name, text})))
 
+const services = p => [units(p.failed, 'bad', t('unlock.unitFailed')), units(p.waiting, '', t('unlock.wait'))]
+
 function plate({members, operation, state}) {
   return !!members?.length && h('div', {class: 'plate'}, members.map(m => {
     const step = state == 'opening' && m.state == 'closed' && operation?.member == m.number ? 'opening' : m.state
@@ -46,6 +48,32 @@ function wrongGroup(input) {
   return digits.length != 48 ? 8 : 0
 }
 
+// Check the server after each attempt, including a lost response. Never
+// repeat the operation from a status check or a timer.
+async function follow(panel, p, choice, pending) {
+  const answer = await pending
+  if (!panel.active() || panel.choice !== choice) return
+  if (answer.status == 401) return panel.out()
+  if (answer.data.error == 'invalid_group') return {field: 'secret', text: t('unlock.group', {n: answer.data.group})}
+  panel.selectionChanged = answer.status == 409
+  if (!panel.selectionChanged && !answer.ok && answer.status > 0 && answer.status < 500) return problem(answer)
+  panel.unconfirmed = !answer.ok && !panel.selectionChanged ? p.revision : null
+  panel.checking = true
+  panel.draw()
+  await panel.ask(true)
+  panel.checking = false
+  if (panel.active()) panel.draw()
+}
+
+function resumeForm(panel, p, choice) {
+  const submit = p.mounted ? t('unlock.startServices') : t('unlock.attach')
+  const retry = form(submit, [], () => follow(panel, p, choice,
+    call('/api/unlock', {revision: p.revision, kind: 'resume', degraded: false})),
+    [link(t('unlock.check'), () => panel.ask(true))])
+  retry.dataset.key = 'resume/' + p.revision
+  return retry
+}
+
 function secretForm(panel, p, choice, submit) {
   const recovery = choice.view == 'recovery', groups = recovery && p.recovery == 'groups'
   const field = passwordField('secret', recovery ? t('unlock.recovery') : t('unlock.passphrase'), 'off')
@@ -70,18 +98,7 @@ function secretForm(panel, p, choice, submit) {
     const pending = call('/api/unlock', {revision: p.revision, secret: typed.secret,
       kind: recovery ? 'recovery' : 'passphrase', degraded: !!choice.confirmed})
     typed.secret = ''
-    const answer = await pending
-    if (!panel.active() || panel.choice !== choice) return
-    if (answer.status == 401) return panel.out()
-    if (answer.data.error == 'invalid_group') return badGroup(answer.data.group)
-    panel.selectionChanged = answer.status == 409
-    if (!panel.selectionChanged && !answer.ok && answer.status > 0 && answer.status < 500) return problem(answer)
-    panel.unconfirmed = !answer.ok && !panel.selectionChanged ? p.revision : null
-    panel.checking = true
-    panel.draw()
-    await panel.ask(true)
-    panel.checking = false
-    if (panel.active()) panel.draw()
+    return follow(panel, p, choice, pending)
   }
   const fields = form(submit, [
     h('input', {name: 'name', autocomplete: 'username', hidden: true, value: panel.person.name}),
@@ -136,9 +153,9 @@ export function unlockScreen(state, panel) {
     return page(panel, state.why.title, last, '', p, [note(t('unlock.continues')), check])
   }
   if (p.state == 'unknown' || !p.members?.length || !p.revision) return page(panel, t('unlock.unknown'), t('unlock.checkFailed'), 'warn', null, check)
-  if (p.state == 'open' && p.mounted && !p.readOnly && !p.waiting?.length) {
-    if (p.failed?.length) return page(panel, t('unlock.stalled'), t('unlock.mounted'), 'warn', p,
-      [units(p.failed, 'bad', t('unlock.unitFailed')), check])
+  const opened = p.state == 'open' && p.mounted && !p.readOnly
+  if (opened && p.failed?.length) return page(panel, t('unlock.stalled'), t('unlock.mounted'), 'warn', p, [services(p), check])
+  if (opened && !p.waiting?.length) {
     if (panel.choice) panel.showResult = true
     panel.choice = null
     if (panel.showResult) return page(panel, t('unlock.ready'), t('unlock.mounted'), 'ok', p, unlockOffer(panel))
@@ -149,13 +166,19 @@ export function unlockScreen(state, panel) {
   const choice = panel.choice
   const waiting = p.waiting?.length ? note(t('unlock.waiting', {names: all(p.waiting), n: p.waiting.length})) : null
   const op = p.operation
+  const alert = panel.selectionChanged ? fault({problem: 'stale'})
+    : panel.unconfirmed == p.revision ? fault({problem: 'timeout'}) : fault(op)
+  if (p.state == 'resume' && !panel.checking) {
+    const lead = p.mounted ? t('unlock.needServices') : t('unlock.needMount')
+    return page(panel, t('unlock.resume'), lead, 'warn', p, [alert, services(p), resumeForm(panel, p, choice)])
+  }
   if (panel.checking || p.state == 'opening' || p.state == 'mounting' || p.state == 'mount' || p.waiting?.length && p.state == 'open') {
     const mounts = p.state != 'opening'
     const steps = mounts ? [row({before: only(p.mounted ? 'ok' : ''), title: t('unlock.fs'), text: p.mounted ? t('unlock.disk.open') : t('unlock.mountWait')})]
       : p.members.map(m => row({before: only(m.state == 'open' ? 'ok' : ''), title: disk(m.number),
         text: m.state == 'open' ? t('unlock.disk.open') : op?.member == m.number ? t('unlock.openingNow') : t('unlock.wait')}))
     return page(panel, panel.checking ? t('unlock.checking') : mounts ? t('unlock.mount') : t('unlock.opening'),
-      last, '', p, [fault(op), list(steps), units(p.waiting, '', t('unlock.wait')), check])
+      last, '', p, [alert, list(steps), services(p), check])
   }
   if (p.mounted && p.readOnly) return page(panel, t('unlock.partial'), t('unlock.readonly'), 'warn', p,
     [note(t('unlock.copy')), key(t('unlock.again'), () => panel.ask(true))])
@@ -172,8 +195,6 @@ export function unlockScreen(state, panel) {
   const first = p.members.filter(m => m.state != 'missing')
   const name = first.length == 1 ? disk(first[0].number) : t('unlock.remaining')
   const submit = choice.confirmed ? t('unlock.read', {name}) : op?.problem ? t('key.again') : t('unlock.open')
-  const alert = panel.selectionChanged ? fault({problem: 'stale'})
-    : panel.unconfirmed == p.revision ? fault({problem: 'timeout'}) : fault(op)
   const actions = [alert, choice.confirmed && note(t('unlock.risk')), secretForm(panel, p, choice, submit)]
   if (choice.view == 'recovery') return page(panel, t('unlock.keyTitle'), p.recovery == 'groups' ? t('unlock.find') : t('unlock.existing'),
     '', p, actions, waiting)

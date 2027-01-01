@@ -1,12 +1,15 @@
 package unlock
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func fake(t *testing.T) (*engine, *[]string) {
@@ -127,5 +130,69 @@ func TestWaitingUnits(t *testing.T) {
 	p.services(map[string]string{Target: "inactive", "photos.service": "active"})
 	if p.State == "open" {
 		t.Fatal("target did not start")
+	}
+}
+
+func TestResumeAfterOpenerStops(t *testing.T) {
+	for _, mounted := range []bool{false, true} {
+		e, calls := fake(t)
+		p, _ := e.discover(t.Context())
+		p.Mounted = mounted
+		p.State = "mount"
+		if mounted {
+			p.State = "open"
+		}
+		for i := range p.Members {
+			p.Members[i].State = "open"
+		}
+		e.discover = func(context.Context) (Plan, error) { return p, nil }
+		if err := os.WriteFile(e.dir+"/lock", nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.save(Progress{ID: "old", State: "mounting", Revision: "oldrev"}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := e.status(t.Context())
+		got.services(nil)
+		if err != nil || got.State != "resume" || got.Operation.Problem != "interrupted" {
+			t.Fatal("no safe retry", got, err)
+		}
+		if _, err := e.begin(t.Context(), got.Revision, nil, false); err != nil {
+			t.Fatal(err)
+		}
+		e.wait.Wait()
+		if !slices.Equal(*calls, []string{"mount"}) {
+			t.Fatal("retried a key", *calls)
+		}
+	}
+}
+
+func TestDurableActivity(t *testing.T) {
+	e, _ := fake(t)
+	p, _ := e.status(t.Context())
+	first := e.open
+	e.open = func(ctx context.Context, m Member, key []byte, ro bool) string {
+		if m.Number == 2 {
+			return "wrong_secret"
+		}
+		return first(ctx, m, key, ro)
+	}
+	for range 2 {
+		if _, err := e.begin(WithOwner(t.Context(), 47), p.Revision, []byte(" test "), false); err != nil {
+			t.Fatal(err)
+		}
+		e.wait.Wait()
+		p, _ = e.status(t.Context())
+		e.open = first
+	}
+	var records []struct {
+		At     time.Time
+		Actor  int64
+		Member int
+		Result string
+	}
+	data, err := os.ReadFile(e.dir + "/activity.json")
+	if err != nil || json.Unmarshal(data, &records) != nil || len(records) != 2 || records[0].Result != "wrong_secret" || records[0].Member != 2 || records[1].Result != "done" || records[1].At.IsZero() || records[1].Actor != 47 || bytes.Contains(data, []byte(" test ")) {
+		t.Fatal("lost or sensitive activity", records, err)
 	}
 }
