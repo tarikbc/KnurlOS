@@ -47,6 +47,7 @@ type gate struct {
 	secure, plain net.Listener // plain is nil when its port is in use
 	certs         *certificates
 	address       *address.Address
+	delivery      *Delivery
 	run           string
 	proxy         http.Handler
 	allowed       func(netip.Addr) bool
@@ -74,6 +75,11 @@ func newGate(cfg Config) (*gate, error) {
 		allowed: allowedNow,
 	}
 	var err error
+	g.delivery, err = newDelivery(cfg.StateDir, func() string { return g.address.Status().Domain })
+	if err != nil {
+		// A bad settings file must not lock the owner out of the panel.
+		slog.Warn("alert settings unavailable")
+	}
 	if g.secure, err = net.Listen("tcp", ":"+strconv.Itoa(cfg.Port)); err != nil {
 		return nil, fmt.Errorf("port %d does not open: %w", cfg.Port, err)
 	}
@@ -105,6 +111,10 @@ func (g *gate) serve(ctx context.Context) error {
 	}
 	go func() { ended <- secure.ServeTLS(&homeOnly{g.secure, g.allowed}, "", "") }()
 	work, stop := context.WithCancel(ctx)
+	if g.delivery != nil {
+		defer g.delivery.close()
+		go g.delivery.signal.Run(work)
+	}
 	worked := make(chan struct{})
 	go func() { g.address.Run(work); close(worked) }()
 	defer func() { // it deletes its proof at the company of the domain, if there is one
@@ -157,7 +167,11 @@ func (g *gate) control() *http.Server {
 		slog.Error("the panel cannot ask for the safe address", "error", err)
 		return nil
 	}
-	s := &http.Server{Handler: address.Handler(g.address), ReadHeaderTimeout: headerTime, IdleTimeout: idleTime}
+	handler := address.Handler(g.address)
+	if g.delivery != nil {
+		handler = address.Handler(g.address, g.delivery)
+	}
+	s := &http.Server{Handler: handler, ReadHeaderTimeout: headerTime, IdleTimeout: idleTime}
 	go s.Serve(l)
 	return s
 }

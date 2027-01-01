@@ -26,3 +26,21 @@ self.addEventListener('fetch', event => {
     event.respondWith(caches.match(r, {cacheName: version}).then(saved => saved || fetch(r)))
   }
 })
+
+// A notification can only open the local panel. The panel requests current
+// facts before it shows a status. One tag replaces an earlier warning.
+self.addEventListener('push', event => {
+  if (!event.data) return
+  const msg = event.data.json()
+  if (!msg.id || !msg.title || !msg.body) return
+  const path = /^\/#(?:server|apps|home)(?:\/[a-z]+)?$/.test(msg.path) ? msg.path : '/'
+  event.waitUntil(self.registration.showNotification(msg.title, {
+    tag: msg.id, body: msg.body, data: {path},
+    icon: assets.find(name => name.endsWith('/icon-192.png')),
+  }))
+})
+self.addEventListener('notificationclick', event => {
+  event.notification.close()
+  const url = new URL(event.notification.data?.path ?? '/', self.location.origin)
+  if (url.origin == self.location.origin) event.waitUntil(self.clients.openWindow(url.href))
+})

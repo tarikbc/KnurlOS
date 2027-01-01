@@ -1,5 +1,7 @@
 // The icon family: a 22 px grid, one line weight, round ends as a slot, and one solid dot: the screw.
 export default {
+  bell: '<path d="M4 16h14l-1.8-3.4V9a5.2 5.2 0 0 0-10.4 0v3.6z"/><path d="M9.2 18.7a2.4 2.4 0 0 0 3.6 0M11 2v1.8"/>',
+  mail: '<rect x="2.8" y="4.7" width="16.4" height="12.6" rx="2"/><path d="m3.5 6.2 7.5 6 7.5-6"/>',
   phone: '<rect x="6" y="2.6" width="10" height="16.8" rx="2.2"/><circle class="s" cx="11" cy="16.2" r="1.1"/>',
   plus: '<path d="M11 4.5v13M4.5 11h13"/>',
   mac: '<path d="M4.6 14.2V5.9a1.4 1.4 0 0 1 1.4-1.4h10a1.4 1.4 0 0 1 1.4 1.4v8.3"/><path d="M2.4 17.3h17.2"/><circle class="s" cx="11" cy="9.3" r="1.6"/>',

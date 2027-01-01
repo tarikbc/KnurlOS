@@ -317,7 +317,14 @@ func TestStopIsClean(t *testing.T) {
 		b, _ := io.ReadAll(a.Body)
 		answer <- string(b)
 	}()
-	<-started
+	// Do not wait for a handler that cannot run after a connection error.
+	select {
+	case <-started:
+	case result := <-answer:
+		t.Fatalf("request ended before the panel received it: %s", result)
+	case <-time.After(6 * time.Second):
+		t.Fatal("the test request did not reach the panel")
+	}
 	v.stop()
 	if got := <-answer; got != "done" {
 		t.Fatal(got)
