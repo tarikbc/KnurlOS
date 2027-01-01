@@ -197,6 +197,9 @@ func startTarget(ctx context.Context, current Plan) string {
 	proof := ""
 	if current.mirror {
 		proof = current.proof
+		if current.triple {
+			proof += ":2"
+		}
 	}
 	if file.Save(proofPath, []byte(proof)) != nil {
 		return "hardware"
