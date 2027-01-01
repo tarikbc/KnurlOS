@@ -144,9 +144,14 @@ func TestWeightOpen(t *testing.T) {
 		return looks
 	}
 	ask(30 * time.Second)
+	saved := func() string { return v.must("sudo stat -c '%n %s %y' /var/lib/knurlos/panel.db*") }
+	before := saved()
 	used, begin := v.processor(), time.Now()
 	looks := ask(measure)
 	used, measure = v.processor()-used, time.Since(begin)
 	t.Logf("%d looks", looks)
+	if now := saved(); now != before {
+		t.Errorf("nothing is new, and the panel saves it:\n%s\nbefore:\n%s", now, before)
+	}
 	v.limits(v.memory("knurlos-panel", "knurlos-gate", "knurlos-helper"), openMemoryLimit, used, measure, openProcessorLimit)
 }

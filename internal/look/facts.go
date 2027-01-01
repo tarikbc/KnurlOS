@@ -53,6 +53,8 @@ type Storage struct {
 	Spare    int               `json:"spare"`    // how many disks can stop now without a loss. -1: not known
 	Want     int               `json:"want"`     // disks that should be there
 	Have     int               `json:"have"`     // disks that are there and complete
+	Counted  bool              `json:"counted"`  // the storage itself knows Want. If not, a disk that is gone is missing in it too
+	Lost     bool              `json:"lost"`     // more disks are missing than can: some files are on none of the others
 	ReadOnly bool              `json:"readOnly"` // and /etc/fstab does not ask for it
 	Fixed    bool              `json:"fixed"`    // /etc/fstab names it, so it should be here
 	System   bool              `json:"system"`
@@ -60,6 +62,7 @@ type Storage struct {
 	Done     float64           `json:"done"`   // 0 to 1
 	Faults   map[string]uint64 `json:"faults"` // counted by Btrfs, by the ID of the disk. "": more than one disk
 	Disks    []string          `json:"disks"`
+	Problem  string            `json:"problem"` // "unreadable": nobody knows how much is used
 }
 
 // Full is how full the storage is, 0 to 1. The size of the disks does not say
@@ -79,9 +82,10 @@ type Disk struct {
 	Model   string `json:"model"`
 	Serial  string `json:"serial"`
 	Size    uint64 `json:"size"`
-	Kind    string `json:"kind"`    // "hdd", "ssd", "nvme" or "card"
-	Outside bool   `json:"outside"` // on USB
+	Kind    string `json:"kind"`    // "hdd", "ssd", "nvme", "card" (built in) or "sd"
+	Outside bool   `json:"outside"` // on USB or in a card reader
 	Locked  bool   `json:"locked"`  // has LUKS that is closed
+	Early   bool   `json:"early"`   // it came a moment ago, so its ID can change
 
 	Device string `json:"-"` // "sda". It can change at each start, so it is never shown and never kept
 }
@@ -96,6 +100,8 @@ type Health struct {
 	TempLimit int    `json:"tempLimit"`
 	Bad       uint64 `json:"bad"` // parts that do not work any more
 	Hours     uint64 `json:"hours"`
+
+	Read time.Time `json:"read,omitzero"` // when it said this, if it says nothing now
 }
 
 // Memory is in bytes. Used is what cannot be given to another program.
@@ -140,13 +146,16 @@ type Job struct {
 	Every  int64     `json:"every"`  // milliseconds from one run to the next, 0 if nobody says it
 	Files  uint64    `json:"files"`
 	Bytes  uint64    `json:"bytes"`
+
+	Skipped time.Time `json:"skipped,omitzero"` // its timer started it then, and it did not run
 }
 
 // HideOurs takes away a fault that is not one of the owner: we brought smartd,
-// and it ends with a fault if no disk has health values.
+// and it ends with a fault if no disk has health values. The list can belong to
+// another one, so this makes a new one.
 func (f *Facts) HideOurs() {
 	if len(f.Health.Values) == 0 {
-		f.Services.Values = slices.DeleteFunc(f.Services.Values, func(s string) bool { return s == "smartmontools" || s == "smartd" })
+		f.Services.Values = slices.DeleteFunc(slices.Clone(f.Services.Values), func(s string) bool { return s == "smartmontools" || s == "smartd" })
 	}
 }
 

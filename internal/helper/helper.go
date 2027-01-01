@@ -46,6 +46,7 @@ func Run(ctx context.Context, l net.Listener, allow uint32) error {
 		jobs:     func(ctx context.Context) (look.Part[[]look.Job], look.Part[[]string]) { return look.Jobs(ctx, root) },
 		appLog:   func(ctx context.Context, id string) ([]string, error) { return look.Log(ctx, root, id) },
 		jobLog:   look.JobLog,
+		hangs:    look.Hangs,
 	}))
 }
 
@@ -53,7 +54,7 @@ func run(ctx context.Context, l net.Listener, allow uint32, idle time.Duration, 
 	s := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8 << 10}
 	s.SetKeepAlivesEnabled(false)
 	ended := make(chan error, 1)
-	go func() { ended <- s.Serve(&door{Listener: l, allow: allow, idle: idle}) }()
+	go func() { ended <- s.Serve(&door{Listener: l, allow: allow, idle: idle, hangs: h.read.hangs}) }()
 	select {
 	case err := <-ended:
 		if errors.Is(err, errIdle) {
@@ -78,6 +79,7 @@ type door struct {
 	net.Listener
 	allow  uint32
 	idle   time.Duration
+	hangs  func() bool // or nil
 	inside atomic.Int32
 }
 
@@ -90,10 +92,12 @@ func (d *door) Accept() (net.Conn, error) {
 		}
 		c, err := d.Listener.Accept()
 		if errors.Is(err, os.ErrDeadlineExceeded) {
-			if d.inside.Load() == 0 {
-				return nil, errIdle
+			// systemd waits for all our programs, so with one that hangs nobody
+			// would answer for minutes, and then a second one would start.
+			if d.inside.Load() > 0 || d.hangs != nil && d.hangs() {
+				continue
 			}
-			continue
+			return nil, errIdle
 		}
 		if err != nil {
 			return nil, err
@@ -133,6 +137,8 @@ type readers struct {
 	jobs     func(context.Context) (look.Part[[]look.Job], look.Part[[]string])
 
 	appLog, jobLog func(ctx context.Context, id string) ([]string, error)
+
+	hangs func() bool // a program of ours does not end
 }
 
 type disks struct {

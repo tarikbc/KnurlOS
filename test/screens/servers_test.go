@@ -47,8 +47,8 @@ func aServer(changes ...func(f *look.Facts)) *look.Facts {
 	f := &look.Facts{
 		Now: clock, Host: "nas",
 		Storages: good([]look.Storage{
-			{ID: "data", Name: "data", Path: "/media/data", Kind: "btrfs", Layers: []string{"md RAID 1", "Btrfs"}, Used: 5600 * gb, Free: 6400 * gb, Spare: 1, Want: 2, Have: 2, Fixed: true, Disks: []string{hdd(1).ID, hdd(2).ID}},
-			{ID: "root", Path: "/", Kind: "ext4", Layers: []string{"ext4"}, Used: 6200 * gb / 1000, Free: 48 * gb, Want: 1, Have: 1, System: true, Fixed: true, Disks: []string{card.ID}},
+			{ID: "data", Name: "data", Path: "/media/data", Kind: "btrfs", Layers: []string{"md RAID 1", "Btrfs"}, Used: 5600 * gb, Free: 6400 * gb, Spare: 1, Want: 2, Have: 2, Counted: true, Fixed: true, Disks: []string{hdd(1).ID, hdd(2).ID}},
+			{ID: "root", Path: "/", Kind: "ext4", Layers: []string{"ext4"}, Used: 6200 * gb / 1000, Free: 48 * gb, Want: 1, Have: 1, Counted: true, System: true, Fixed: true, Disks: []string{card.ID}},
 		}),
 		Disks:  good([]look.Disk{hdd(1), hdd(2), card}),
 		Health: good(map[string]look.Health{hdd(1).ID: healthy(36), hdd(2).ID: healthy(37)}),
@@ -152,6 +152,29 @@ func asleep(f *look.Facts) {
 	}
 }
 
+func diskFails(f *look.Facts) { f.Health.Values[hdd(2).ID] = look.Health{Failing: true, Temp: 41} }
+
+// lost: two of four disks have a fault, and some files had their copies on both.
+func lost(f *look.Facts) {
+	fourDisks(f)
+	without(2)(f)
+	s := &f.Storages.Values[0]
+	s.Have, s.Spare, s.Lost = 2, 0, true
+}
+
+// memoryCard is a small computer with the system on a card in a reader.
+func memoryCard(f *look.Facts) {
+	plain(f)
+	f.Disks.Values[0] = look.Disk{ID: card.ID, Model: "SD64G", Serial: card.Serial, Size: card.Size, Kind: "sd", Outside: true}
+}
+
+func cannotMeasure(f *look.Facts) {
+	s := &f.Storages.Values[0]
+	s.Problem, s.Used, s.Free = look.Unreadable, 0, 0
+}
+
+func jobSkipped(f *look.Facts) { f.Jobs.Values[0].Skipped = clock.Add(-2 * time.Hour) }
+
 func firstLook(f *look.Facts) {
 	f.Health = look.Part[map[string]look.Health]{Problem: look.Reading}
 }
@@ -204,7 +227,10 @@ var situations = []struct {
 	{"home-four-disks", "", "Disk 4", []func(f *look.Facts){fourDisks}},
 	{"home-one-disk", "", "one copy", []func(f *look.Facts){oneDisk}},
 	{"home-plain", "", "System disk", []func(f *look.Facts){plain}},
-	{"home-asleep", "", "Sleeps", []func(f *look.Facts){asleep}},
+	{"home-asleep", "", "No fault so far", []func(f *look.Facts){asleep}},
+	{"home-files-lost", "", "Some files cannot be read any more", []func(f *look.Facts){lost}},
+	{"home-skipped", "", "Cloud backup did not run", []func(f *look.Facts){jobSkipped}},
+	{"home-memory-card", "", "System disk", []func(f *look.Facts){memoryCard}},
 	{"home-many", "", "family-photo-frame", []func(f *look.Facts){longNames}},
 	{"disk", "home/disk/wd9PX4", "8 bad parts", []func(f *look.Facts){oldDisk}},
 	{"disk-gone", "home/disk/wd9PX4", "Push it in", []func(f *look.Facts){without(2)}},
@@ -220,6 +246,9 @@ var situations = []struct {
 	{"disks-four", "server/disks", "Disk 4", []func(f *look.Facts){fourDisks}},
 	{"disks-copying", "server/disks", "40 %", []func(f *look.Facts){copying}},
 	{"disks-gone", "server/disks", "Not here", []func(f *look.Facts){without(2)}},
+	{"disks-files-lost", "server/disks", "2 disks stopped", []func(f *look.Facts){lost}},
+	{"disks-unmeasured", "server/disks", "Nobody can see", []func(f *look.Facts){cannotMeasure}},
+	{"disks-asleep", "server/disks", "Sleeps", []func(f *look.Facts){asleep}},
 	{"disks-locked", "server/disks", "Locked disks", []func(f *look.Facts){locked}},
 	{"jobs", "server/jobs", "Will not run", []func(f *look.Facts){manyJobs}},
 	{"job", "server/jobs/backup.service", "refuses the key", []func(f *look.Facts){manyJobs}},

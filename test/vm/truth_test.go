@@ -317,7 +317,7 @@ func TestLookRaid(t *testing.T) {
 // TestLookLocked has two disks with LUKS, and a Btrfs over both.
 func TestLookLocked(t *testing.T) {
 	t.Parallel()
-	v := server(t, disk{"sata", 1 << 30, "TEST-A"}, disk{"sata", 1 << 30, "TEST-B"})
+	v := server(t, disk{"sata", 1 << 30, "TEST-A"}, disk{"sata", 1 << 30, "TEST-B"}, disk{"sata", 1 << 30, "TEST-C"}, disk{"sata", 1 << 30, "TEST-D"})
 	v.Program("../truth", "truth")
 	v.Packages(slices.Concat(raidPackages, lockPackages)...)
 	const open = `for d in A B; do echo -n secret | cryptsetup open --key-file=- ` + atDisk + `TEST-$d data-$d; done; mount /mnt/data`
@@ -358,6 +358,37 @@ func TestLookLocked(t *testing.T) {
 			v.must("echo 1 | sudo tee /sys/block/$(basename $(readlink -f " + atDisk + "TEST-B))/device/delete")
 			f := v.until(15*time.Second, "disk.gone disk:QEMU HARDDISK TEST-B").Findings[0]
 			if f.Values["form"] != "safe" {
+				t.Errorf("%+v", f)
+			}
+			v.truth()
+		}},
+		// Linux names a Btrfs by one of its disks. Debian closes it if this one goes.
+		{"the disk that gives the name is out", func(t *testing.T) {
+			v.must(`sudo sh -ec '
+				mkdir /mnt/films
+				mkfs.btrfs -q -L films -d raid1 -m raid1 ` + atDisk + `TEST-C ` + atDisk + `TEST-D
+				echo "LABEL=films /mnt/films btrfs nofail 0 0" >>/etc/fstab
+				udevadm settle
+				systemctl daemon-reload
+				mount /mnt/films'`)
+			time.Sleep(keeps)
+			const b = "disk.gone disk:QEMU HARDDISK TEST-B"
+			v.until(0, b)
+			if s := v.look().Storages.Values; len(s) != 3 || s[1].Path != "/mnt/films" || s[1].Spare != 1 || len(s[1].Disks) != 2 {
+				t.Fatalf("%+v", s)
+			}
+			v.truth()
+			name := strings.TrimSpace(v.must("readlink -f $(findmnt -no SOURCE /mnt/films)"))
+			out := strings.TrimSpace(v.must("lsblk -dno SERIAL " + name))
+			other := map[string]string{"TEST-C": "TEST-D", "TEST-D": "TEST-C"}[out]
+			films := "storage:" + strings.TrimSpace(v.must("findmnt -no UUID /mnt/films"))
+			v.must("echo 1 | sudo tee /sys/block/" + strings.TrimPrefix(name, "/dev/") + "/device/delete")
+			both := b + ", disk.gone disk:QEMU HARDDISK " + out
+			v.until(15*time.Second, both+", storage.gone "+films)
+			v.truth()
+			v.must("sudo mount -o degraded " + atDisk + other + " /mnt/films")
+			s := v.until(15*time.Second, both)
+			if f := s.Findings[1]; f.Values["form"] != "safe" {
 				t.Errorf("%+v", f)
 			}
 			v.truth()

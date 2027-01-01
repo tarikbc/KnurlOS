@@ -33,8 +33,12 @@ func AskLog(ctx context.Context, socket, kind, id string) (lines []string, err e
 	return lines, err
 }
 
+// askTime is longer than the longest answer, because the helper can have to start.
+// The page waits longer than this, so it gets the reason.
+const askTime = 2*waitTime + 1500*time.Millisecond
+
 func ask(ctx context.Context, socket, path string, into any) error {
-	ctx, cancel := context.WithTimeout(ctx, 3*waitTime) // it answers sooner, but it can have to start
+	ctx, cancel := context.WithTimeout(ctx, askTime)
 	defer cancel()
 	client := &http.Client{Transport: &http.Transport{
 		DisableKeepAlives: true, // the helper can end between two questions

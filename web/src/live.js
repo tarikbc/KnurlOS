@@ -9,7 +9,8 @@ const patience = 25e3          // an older answer says nothing about now
 const oneTry = 12e3, wakes = 8e3
 
 let frame = null               // {draw, tick, out}, while somebody is signed in
-let server = null, last = 0    // the last good answer, and when it came
+let server = null              // the last good answer
+let last = 0, mark = 0         // when it came, by the clock and by performance.now()
 let fault = null               // the bad answer after it
 let waits = 0                  // since when we wait for an answer, by performance.now()
 let question = null, round = 0 // an answer to an old question does not count
@@ -17,11 +18,18 @@ let next, beat
 
 const visible = () => document.visibilityState == 'visible'
 
+// since gives the age of the last answer. Each clock alone can be wrong: one stops
+// while the phone sleeps, and the other can be set back. Then nobody knows the age.
+function since() {
+  const clock = Date.now() - last, awake = performance.now() - mark
+  return Math.max(clock, awake, clock < -soon ? patience + 1 : 0)
+}
+
 // now says what the screen may show:
 // "good": the answer is fresh. "wait": it is old or there is none, and a new one comes.
 // "blind": the panel answers, but it cannot see the server. "lost": no answer.
 export function now() {
-  const age = Math.max(0, Date.now() - last), gone = fault && lost(fault)
+  const age = since(), gone = fault && lost(fault)
   let mode = 'good'
   if (fault && !gone) mode = 'blind'
   else if (age > patience) mode = gone || waits && performance.now() - waits > wakes ? 'lost' : 'wait'
@@ -47,6 +55,7 @@ export function ask(fresh) {
       server.now = moment(server.now)
       setClock(server.now)
       last = Date.now()
+      mark = performance.now()
       fault = null
       waits = 0
     } else fault = answer
@@ -67,8 +76,8 @@ function look() {
   clearInterval(beat)
   if (!frame || !visible()) return
   beat = setInterval(() => frame.tick(), 1000)
-  const age = Date.now() - last
-  if (age < often) return plan(often - Math.max(0, age))
+  const age = since()
+  if (age < often) return plan(often - age)
   // A question from before the sleep may never get an answer.
   fault = null
   waits = 0

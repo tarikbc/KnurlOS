@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 )
@@ -18,8 +19,8 @@ func HealthOf(ctx context.Context, disks []Disk) Part[map[string]Health] {
 	var mu sync.Mutex
 	var wait sync.WaitGroup
 	for _, d := range disks {
-		if d.Kind == "card" || d.Device == "" {
-			continue // a built-in card has no such values
+		if d.Kind == "card" || d.Kind == "sd" || d.Device == "" {
+			continue // these have no such values
 		}
 		wait.Go(func() {
 			if h, ok := healthOf(ctx, d); ok {
@@ -44,6 +45,11 @@ func healthOf(ctx context.Context, d Disk) (h Health, ok bool) {
 		return Health{Asleep: true}, true
 	}
 	var said struct {
+		Program struct {
+			Messages []struct {
+				Text string `json:"string"`
+			} `json:"messages"`
+		} `json:"smartctl"`
 		Support struct {
 			Available *bool `json:"available"`
 		} `json:"smart_support"`
@@ -75,8 +81,13 @@ func healthOf(ctx context.Context, d Disk) (h Health, ok bool) {
 		return Health{Problem: Unreadable}, true
 	}
 	if said.Status == nil && said.Temperature.Current == 0 && len(said.ATA.Table) == 0 {
-		// Bit 0: smartctl does not know how to ask this one, for example in some USB cases.
-		if number&1 != 0 || said.Support.Available != nil && !*said.Support.Available {
+		// Bit 0: smartctl does not know how to ask this one. Other USB boxes and RAID
+		// controllers take the question and do not give it to the disk.
+		other := d.Outside
+		for _, m := range said.Program.Messages {
+			other = other || strings.Contains(m.Text, "try adding '-d ")
+		}
+		if number&1 != 0 || other || said.Support.Available != nil && !*said.Support.Available {
 			return Health{}, false
 		}
 		return Health{Problem: Unreadable}, true

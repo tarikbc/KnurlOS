@@ -56,6 +56,38 @@ func TestHealthValues(t *testing.T) {
 	}
 }
 
+// Some USB boxes and RAID controllers do not let these questions through. This is no
+// fault, and nobody can correct it, so the panel must not say it for ever.
+func TestNoWayToAsk(t *testing.T) {
+	const controller = `{"smartctl": {"exit_status": 2, "messages": [{"string": "Smartctl open device: /dev/sda failed: DELL or MegaRaid controller, please try adding '-d megaraid,N'", "severity": "error"}]}}`
+	const silent = `{"smartctl": {"exit_status": 2, "messages": [{"string": "Read Device Identity failed: scsi error unsupported field in scsi command", "severity": "error"}]}}`
+	const broken = `{"smartctl": {"exit_status": 2, "messages": [{"string": "Read Device Identity failed: Input/output error", "severity": "error"}]}}`
+	for _, c := range []struct {
+		name, json string
+		outside    bool
+		want       string
+		none       bool
+	}{
+		{"a RAID controller", controller, false, "", true},
+		{"a USB box", silent, true, "", true},
+		{"a disk that does not answer", broken, false, Unreadable, false},
+	} {
+		dir := programs(t, map[string]string{"smartctl": "cat answer; exit 2"})
+		put(t, dir, "answer", c.json)
+		got := HealthOf(context.Background(), []Disk{{ID: "a", Kind: "hdd", Device: "sda", Outside: c.outside}})
+		if h, ok := got.Values["a"]; ok == c.none || h.Problem != c.want {
+			t.Errorf("%s: %+v", c.name, got.Values)
+		}
+	}
+}
+
+func TestMemoryCardHasNoHealth(t *testing.T) {
+	programs(t, map[string]string{"smartctl": "echo x; exit 2"})
+	if got := HealthOf(context.Background(), []Disk{{ID: "a", Kind: "sd", Device: "mmcblk0", Outside: true}}); len(got.Values) != 0 {
+		t.Errorf("%+v", got.Values)
+	}
+}
+
 func TestHealthTogether(t *testing.T) {
 	dir := programs(t, map[string]string{"smartctl": `case "$*" in *sdd) exec sleep 30;; esac; sleep 1; cat answer`})
 	put(t, dir, "answer", goodDisk)
@@ -92,8 +124,14 @@ func TestStuckProgram(t *testing.T) {
 	if n := len(lines(t, filepath.Join(dir, "starts"))); n != 1 {
 		t.Errorf("%d programs started", n)
 	}
+	if !Hangs() {
+		t.Error("a program hangs, and nobody knows it")
+	}
 	// When it ends at last, the disk is asked again.
 	time.Sleep(2500 * time.Millisecond)
+	if Hangs() {
+		t.Error("it ended")
+	}
 	programs(t, map[string]string{"smartctl": "echo '" + goodDisk + "'"})
 	if got := HealthOf(context.Background(), disks).Values["a"]; got.Temp != 36 {
 		t.Errorf("after the end: %+v", got)

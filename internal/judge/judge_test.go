@@ -25,8 +25,8 @@ const day = 24 * time.Hour
 // good is a server with one of everything, and all is well.
 func good() (look.Facts, []Known) {
 	storages := []look.Storage{
-		{ID: "root", Name: "System disk", Path: "/", Used: 6, Free: 94, Want: 1, Have: 1, System: true, Fixed: true, Disks: []string{"card"}},
-		{ID: "data", Name: "data", Path: "/media/data", Used: 40, Free: 60, Spare: 1, Want: 2, Have: 2, Fixed: true, Disks: []string{"a", "b"}},
+		{ID: "root", Name: "System disk", Path: "/", Used: 6, Free: 94, Want: 1, Have: 1, Counted: true, System: true, Fixed: true, Disks: []string{"card"}},
+		{ID: "data", Name: "data", Path: "/media/data", Used: 40, Free: 60, Spare: 1, Want: 2, Have: 2, Counted: true, Fixed: true, Disks: []string{"a", "b"}},
 	}
 	disks := []look.Disk{{ID: "a", Name: "Disk 1", Serial: "7KD2", Size: 12e12, Kind: "hdd"}, {ID: "b", Name: "Disk 2", Serial: "9PX4", Size: 12e12, Kind: "hdd"}, {ID: "card", Name: "System disk", Kind: "card"}}
 	f := look.Facts{
@@ -53,6 +53,7 @@ func judged(changes ...change) []Finding {
 	for _, c := range changes {
 		c(&f, &known)
 	}
+	Recall(&f, known)
 	return Judge(f, known, now)
 }
 
@@ -86,11 +87,19 @@ func noStorage(f *look.Facts, _ *[]Known) { f.Storages.Values = f.Storages.Value
 
 func lock(f *look.Facts, _ *[]Known) { f.Disks.Values[0].Locked, f.Disks.Values[1].Locked = true, true }
 
+// neverRead: the panel has no old values of any disk.
+func neverRead(_ *look.Facts, known *[]Known) {
+	for i := range *known {
+		k := &(*known)[i]
+		k.Failing, k.Bad, k.Read = false, 0, time.Time{}
+	}
+}
+
 // short gives a finding in one line: the key, the light, what it is about, and its values.
 func short(all []Finding) string {
 	var lines []string
 	for _, f := range all {
-		line := f.Key + " " + f.Light + " " + f.About + " " + f.In
+		line := f.Key + " " + f.Light + " " + f.About + " " + strings.Join(f.In, "+")
 		for _, k := range slices.Sorted(maps.Keys(f.Values)) {
 			line += " " + k + "=" + f.Values[k]
 		}
@@ -123,6 +132,8 @@ func TestEachFinding(t *testing.T) {
 		{"disk.gone", pull("b"), "disk.gone bad disk:b data date=" + at(time.Hour) + " disk=Disk 2 form=safe serial=9PX4 size=12000000000000", nil},
 		{"raid.missing", storage(func(s *look.Storage) { s.Have, s.Spare = 1, 0 }), "raid.missing bad storage:data data n=1 storage=data", nil},
 		{"raid.missing, one more can stop", storage(func(s *look.Storage) { s.Want, s.Have, s.Spare = 4, 3, 1 }), "raid.missing bad storage:data data form=more n=1 storage=data", nil},
+		{"raid.missing, and files are lost", storage(func(s *look.Storage) { s.Have, s.Spare, s.Lost = 1, 0, true }), "raid.missing bad storage:data data form=lost n=1 storage=data", nil},
+		{"raid.missing, files are lost, and the rest gets a new copy", storage(func(s *look.Storage) { s.Have, s.Spare, s.Lost, s.Work = 1, 0, true, "copy" }), "raid.missing bad storage:data data form=lost n=1 storage=data", nil},
 		{"raid.missing, nobody knows the copies", storage(func(s *look.Storage) { s.Have, s.Spare = 1, -1 }), "raid.missing bad storage:data data form=unknown n=1 storage=data", nil},
 		{"storage.gone", noStorage, "storage.gone bad storage:data data date=" + at(time.Hour) + " storage=data", nil},
 		{"storage.locked", func(f *look.Facts, k *[]Known) { noStorage(f, k); lock(f, k) }, "storage.locked warn", nil},
@@ -150,6 +161,10 @@ func TestEachFinding(t *testing.T) {
 		{"job.late", job(func(j *look.Job) { j.Timer, j.End = "", ago(37*time.Hour+time.Minute) }), "job.late warn job:backup.service every=86400000 job=Cloud backup time=" + at(37*time.Hour+time.Minute), job(func(j *look.Job) { j.Timer, j.End = "", ago(37*time.Hour-time.Minute) })},
 		{"job.late, it began and nothing came after that", job(func(j *look.Job) { j.Timer, j.Result, j.Start, j.End = "", "running", ago(40*time.Hour), time.Time{} }), "job.late warn job:backup.service every=86400000 job=Cloud backup time=" + at(40*time.Hour), job(func(j *look.Job) { j.Timer, j.Result, j.Start, j.End = "", "running", ago(time.Hour), time.Time{} })},
 		{"job.stopped", job(func(j *look.Job) { j.Timer = "stopped" }), "job.stopped warn job:backup.service job=Cloud backup", job(func(j *look.Job) { j.Timer = "off" })},
+		{"job.skipped", job(func(j *look.Job) { j.Skipped = ago(time.Hour) }), "job.skipped warn job:backup.service job=Cloud backup time=" + at(time.Hour), job(func(j *look.Job) { j.Skipped, j.Timer = ago(time.Hour), "off" })},
+		{"job.failed, and then it was skipped", job(func(j *look.Job) { j.Result, j.Skipped = "failed", ago(time.Hour) }), "job.failed warn job:backup.service job=Cloud backup time=" + at(6*time.Hour), nil},
+		{"a storage that nobody can measure", storage(func(s *look.Storage) { s.Problem, s.Used, s.Free = look.Unreadable, 0, 0 }), "unseen warn what=storage:data", nil},
+		{"asleep", func(f *look.Facts, k *[]Known) { neverRead(f, k); health("a", look.Health{Asleep: true})(f, k) }, "asleep what=health:Disk 1", nil},
 		{"service.failed", func(f *look.Facts, _ *[]Known) { f.Services.Values = []string{"smbd"} }, "service.failed warn service=smbd", nil},
 		// These say nothing.
 		{"a job of systemd is never late", job(func(j *look.Job) { j.End = ago(90 * day) }), "", nil},
@@ -241,7 +256,7 @@ func TestAbsentIsNotAProblem(t *testing.T) {
 		f.Machines = look.Part[[]look.Machine]{At: now, Problem: look.Absent}
 		f.Jobs = part([]look.Job{})
 		f.Health = part(map[string]look.Health{})
-	})); got != "" {
+	}, neverRead)); got != "" {
 		t.Error(got)
 	}
 }
@@ -276,7 +291,6 @@ func TestOneCauseOneFinding(t *testing.T) {
 		want string
 	}{
 		{"a disk that is gone, and its storage misses one", judged(pull("b"), missing), "disk.gone"},
-		{"a disk that is gone, and its storage too", judged(pull("b"), noStorage), "disk.gone"},
 		{"locked disks have no storage", judged(lock, noStorage), "storage.locked"},
 		{"Docker is off, so all apps are off", judged(off), "apps.off"},
 		{"a disk that fails also has bad parts", judged(health("a", look.Health{Failing: true, Bad: 100})), "disk.failing"},
@@ -364,7 +378,7 @@ func TestSafeOrNot(t *testing.T) {
 		return func(_ *look.Facts, known *[]Known) {
 			for i := range *known {
 				if (*known)[i].ID == id {
-					(*known)[i].Spare = n
+					(*known)[i].In[0].Spare = n
 				}
 			}
 		}
@@ -393,6 +407,11 @@ func TestSafeOrNot(t *testing.T) {
 	}
 }
 
+// in says that a disk has this one storage.
+func in(k *Known, storage string, spare int) bool {
+	return len(k.In) == 1 && k.In[0].Storage == storage && k.In[0].Spare == spare
+}
+
 func TestSeen(t *testing.T) {
 	f, known := good()
 	find := func(id string, all []Known) *Known {
@@ -404,7 +423,7 @@ func TestSeen(t *testing.T) {
 	if len(known) != 5 {
 		t.Fatalf("%+v", known)
 	}
-	if k := find("b", known); k.Kind != "disk" || k.In != "data" || k.Spare != 1 || k.Serial != "9PX4" || k.Size != 12e12 {
+	if k := find("b", known); k.Kind != "disk" || !in(k, "data", 1) || k.Serial != "9PX4" || k.Size != 12e12 {
 		t.Errorf("%+v", k)
 	}
 
@@ -420,22 +439,22 @@ func TestSeen(t *testing.T) {
 	// md throws a disk out, and later somebody pulls it. It still was a good copy.
 	storage(func(s *look.Storage) { s.Have, s.Spare, s.Disks = 1, 0, []string{"a"} })(&f, nil)
 	seen := Seen(f, known)
-	if k := find("b", seen); k.In != "data" || k.Spare != 1 {
+	if k := find("b", seen); !in(k, "data", 1) {
 		t.Errorf("thrown out: %+v", k)
 	}
-	if k := find("a", seen); k.Spare != 0 {
+	if k := find("a", seen); !in(k, "data", 0) {
 		t.Errorf("the last copy: %+v", k)
 	}
 	// Another disk takes its place.
 	storage(func(s *look.Storage) { s.Have, s.Spare, s.Disks = 2, 1, []string{"a", "c"} })(&f, nil)
-	if k := find("b", Seen(f, seen)); k.In != "" {
+	if k := find("b", Seen(f, seen)); len(k.In) != 0 {
 		t.Errorf("not a part any more: %+v", k)
 	}
 
 	// The storage is not here: nobody knows more than before.
 	f, known = good()
 	noStorage(&f, nil)
-	if k := find("b", Seen(f, known)); k.In != "data" || k.Spare != 1 {
+	if k := find("b", Seen(f, known)); !in(k, "data", 1) {
 		t.Errorf("without the storage: %+v", k)
 	}
 	// A new file system on the same disks: the old one is not gone, it is history.
@@ -507,11 +526,216 @@ func TestReplaced(t *testing.T) {
 	}
 }
 
+// Debian closes a Btrfs if the disk that gives it its name goes, also if the other
+// disk has all files. So the apps have no files, and this needs its own words.
+func TestStorageClosedWithADiskThatIsGone(t *testing.T) {
+	disk := func(form string) string {
+		return strings.TrimSpace("disk.gone bad disk:b data date=" + at(time.Hour) + " disk=Disk 2 " + form + "serial=9PX4 size=12000000000000")
+	}
+	if got, want := short(judged(pull("b"), noStorage)), disk("form=safe ")+"\nstorage.gone bad storage:data data date="+at(time.Hour)+" form=other storage=data"; got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+	// Without a second copy, the disk is the cause.
+	weak := func(_ *look.Facts, known *[]Known) {
+		for i := range *known {
+			for j := range (*known)[i].In {
+				(*known)[i].In[j].Spare = 0
+			}
+		}
+	}
+	if got := short(judged(weak, pull("b"), noStorage)); got != disk("") {
+		t.Errorf("one copy: %q", got)
+	}
+}
+
 // One locked disk does not explain why another storage is not here.
 func TestLockedHidesOnlyItsOwn(t *testing.T) {
 	got := short(judged(noStorage, func(f *look.Facts, _ *[]Known) { f.Disks.Values[2].Locked = true }))
 	if want := "storage.gone bad storage:data data date=" + at(time.Hour) + " storage=data\nstorage.locked warn"; got != want {
 		t.Error(got)
+	}
+}
+
+// For LVM we only count the disks that are here. So a storage without one of them
+// looks complete, and this is no reason to forget the disk.
+func TestDiskOfLVM(t *testing.T) {
+	f, _ := good()
+	lvm := storage(func(s *look.Storage) { s.Counted, s.Spare = false, 0 })
+	lvm(&f, nil)
+	known := Seen(f, nil)
+	pull("b")(&f, nil)
+	storage(func(s *look.Storage) { s.Want, s.Have, s.Disks = 1, 1, []string{"a"} })(&f, nil)
+	for range 2 {
+		if ids := Replaced(f, known); len(ids) != 0 {
+			t.Errorf("nobody knows that it is replaced: %v", ids)
+		}
+		if got := Judge(f, known, now); len(got) != 1 || got[0].Key != "disk.gone" || got[0].About != "disk:b" || got[0].Values["form"] != "" {
+			t.Error(short(got))
+		}
+		known = append(Seen(f, known), known[slices.IndexFunc(known, func(k Known) bool { return k.ID == "b" })])
+	}
+	// LVM on a RAID that we can count: a new disk took its place.
+	storage(func(s *look.Storage) { s.Want, s.Have, s.Disks = 2, 2, []string{"a", "c"} })(&f, nil)
+	if ids := Replaced(f, known); !slices.Equal(ids, []string{"b"}) {
+		t.Errorf("replaced: %v", ids)
+	}
+}
+
+// More than one storage can be on a disk, for example / and /home.
+func TestSecondStorageOfADisk(t *testing.T) {
+	f, _ := good()
+	f.Storages.Values = append(f.Storages.Values, look.Storage{ID: "home", Name: "home", Path: "/home", Used: 1, Free: 9, Want: 1, Have: 1, Counted: true, Fixed: true, Disks: []string{"card"}},
+		look.Storage{ID: "loose", Name: "loose", Used: 1, Free: 9, Want: 1, Have: 1, Counted: true, Fixed: true, Disks: []string{"b"}})
+	known := Seen(f, nil)
+	for i := range known {
+		if known[i].Kind == "storage" {
+			known[i].Name = known[i].ID
+		}
+	}
+	g := f
+	g.Storages.Values = slices.DeleteFunc(slices.Clone(f.Storages.Values), func(s look.Storage) bool { return s.ID == "home" })
+	if got := short(Judge(g, known, now)); !strings.HasPrefix(got, "storage.gone bad storage:home home") || strings.Count(got, "\n") != 0 {
+		t.Errorf("/home is not mounted: %q", got)
+	}
+	// It stays so, as long as nobody mounts it.
+	if k := Seen(g, known); !slices.ContainsFunc(k, func(k Known) bool { return k.ID == "card" && len(k.In) == 2 }) {
+		t.Errorf("%+v", k)
+	}
+	// What is saved must not change with each question, or each one writes to the disk.
+	for range 3 {
+		if again := Seen(f, known); len(again) != len(known) || !slices.EqualFunc(again, known, func(a, b Known) bool { return a.ID == b.ID && slices.Equal(a.In, b.In) }) {
+			t.Errorf("%+v is now %+v", known, again)
+		}
+	}
+	// The mirror is complete again without the disk, but the other files were only on it.
+	pull("b")(&f, nil)
+	f.Storages.Values = f.Storages.Values[:3]
+	storage(func(s *look.Storage) { s.Disks = []string{"a", "c"} })(&f, nil)
+	if ids := Replaced(f, known); len(ids) != 0 {
+		t.Errorf("its second storage is gone: %v", ids)
+	}
+	if got := Judge(f, known, now); len(got) != 1 || got[0].Key != "disk.gone" || got[0].Values["form"] != "" || !slices.Equal(got[0].In, []string{"data", "loose"}) {
+		t.Errorf("%s", short(got))
+	}
+}
+
+// A disk that failed yesterday did not get well because it sleeps now.
+func TestWhatASleepingDiskSaid(t *testing.T) {
+	said := func(failing bool, n uint64) change {
+		return func(_ *look.Facts, known *[]Known) {
+			for i := range *known {
+				if k := &(*known)[i]; k.ID == "a" {
+					k.Failing, k.Bad, k.Read = failing, n, ago(day)
+				}
+			}
+		}
+	}
+	silent := func(h look.Health) change { return health("a", h) }
+	none := func(f *look.Facts, _ *[]Known) { delete(f.Health.Values, "a") }
+	first := func(f *look.Facts, _ *[]Known) {
+		f.Health = look.Part[map[string]look.Health]{At: now, Problem: look.Reading}
+	}
+	fails, old := "disk.failing bad disk:a data date="+at(day)+" disk=Disk 1 form=before", "disk.old warn disk:a data date="+at(day)+" disk=Disk 1 form=before n=8"
+	for _, c := range []struct {
+		name string
+		got  []Finding
+		want string
+	}{
+		{"it fails, and it sleeps", judged(said(true, 8), silent(look.Health{Asleep: true})), fails},
+		{"it is old, and it sleeps", judged(said(false, 8), silent(look.Health{Asleep: true})), old},
+		{"it was good, and it sleeps", judged(said(false, 0), silent(look.Health{Asleep: true})), ""},
+		{"it fails, and it does not answer", judged(said(true, 0), silent(look.Health{Problem: look.Timeout})), fails + "\nunseen warn what=health:Disk 1"},
+		{"it had values, and now it has none", judged(said(false, 0), none), "unseen warn what=health:Disk 1"},
+		{"the first look runs", judged(said(true, 0), first), fails},
+		{"it is good now", judged(said(true, 8)), ""},
+		{"it fails now", judged(said(false, 0), silent(look.Health{Failing: true})), "disk.failing bad disk:a data disk=Disk 1"},
+	} {
+		if got := short(c.got); got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
+		}
+	}
+
+	// What we keep for that time.
+	f, known := good()
+	find := func(all []Known) Known {
+		return all[slices.IndexFunc(all, func(k Known) bool { return k.ID == "a" })]
+	}
+	if k := find(known); k.Failing || k.Bad != 0 || !k.Read.Equal(f.Health.At) {
+		t.Errorf("%+v", k)
+	}
+	f.Health.Values["a"] = look.Health{Failing: true, Bad: 8}
+	known = Seen(f, known)
+	if k := find(known); !k.Failing || k.Bad != 8 {
+		t.Errorf("%+v", k)
+	}
+	f.Health.At = now.Add(time.Hour)
+	for _, h := range []look.Health{{Asleep: true}, {Problem: look.Timeout}} {
+		f.Health.Values["a"] = h
+		if k := find(Seen(f, known)); !k.Failing || k.Bad != 8 || !k.Read.Equal(ago(3*time.Second)) {
+			t.Errorf("%+v: %+v", h, k)
+		}
+	}
+	// The values of the look belong to somebody else.
+	Recall(&f, known)
+	if g, _ := good(); g.Health.Values["a"].Failing {
+		t.Error("changed")
+	}
+}
+
+// Two disks have a fault, and one of them is pulled out. The second fault needs its
+// own words.
+func TestSecondFaultOfAStorage(t *testing.T) {
+	raid := func(have, spare int, lost bool) change {
+		return storage(func(s *look.Storage) { s.Want, s.Have, s.Spare, s.Lost = 4, have, spare, lost })
+	}
+	spares := func(_ *look.Facts, known *[]Known) {
+		for i := range *known {
+			for j := range (*known)[i].In {
+				(*known)[i].In[j].Spare = 2
+			}
+		}
+	}
+	gone := func(form string) string {
+		return "disk.gone bad disk:b data date=" + at(time.Hour) + " disk=Disk 2 form=" + form + " serial=9PX4 size=12000000000000"
+	}
+	if got := short(judged(spares, pull("b"), raid(3, 1, false))); got != gone("safe") {
+		t.Errorf("one fault: %q", got)
+	}
+	if got := short(judged(spares, pull("b"), raid(2, 0, false))); got != gone("safe")+"\nraid.missing bad storage:data data n=1 storage=data" {
+		t.Errorf("two faults: %q", got)
+	}
+	if got := short(judged(spares, pull("b"), raid(1, 0, true))); got != gone("lost")+"\nraid.missing bad storage:data data form=lost n=2 storage=data" {
+		t.Errorf("three faults: %q", got)
+	}
+	// Btrfs keeps one copy of the files and two of its lists: one disk is enough.
+	if got := short(judged(pull("b"), storage(func(s *look.Storage) { s.Have, s.Spare, s.Lost = 1, 0, true }))); got != gone("lost") {
+		t.Errorf("one copy of the files: %q", got)
+	}
+	if got := short(judged(pull("b"), storage(func(s *look.Storage) { s.Have, s.Spare = 1, -1 }))); strings.Contains(got, "form=safe") {
+		t.Errorf("nobody knows the copies: %q", got)
+	}
+}
+
+// A disk without its numbers gets another name a moment later. To learn the first
+// one is to miss it for ever.
+func TestEarlyDiskIsNotLearned(t *testing.T) {
+	f, known := good()
+	f.Disks.Values = append(f.Disks.Values, look.Disk{ID: "EXAMPLE HDD12", Early: true})
+	if seen := Seen(f, known); slices.ContainsFunc(seen, func(k Known) bool { return k.ID == "EXAMPLE HDD12" }) {
+		t.Errorf("%+v", seen)
+	}
+}
+
+// A memory card with the system stays in the server, also if it is in a reader.
+func TestSystemOnAMemoryCard(t *testing.T) {
+	f, _ := good()
+	f.Disks.Values[2].Outside, f.Storages.Values[0].Fixed = true, false
+	if seen := Seen(f, nil); !slices.ContainsFunc(seen, func(k Known) bool { return k.ID == "root" }) {
+		t.Errorf("%+v", seen)
+	}
+	f.Storages.Values[1].Fixed, f.Disks.Values[0].Outside, f.Storages.Values[1].Problem = false, true, look.Unreadable
+	if got := short(Judge(f, nil, now)); got != "" {
+		t.Errorf("a disk that may go: %q", got)
 	}
 }
 
@@ -530,18 +754,18 @@ func TestTwoStoragesOnOneDisk(t *testing.T) {
 func TestFindingsHaveWords(t *testing.T) {
 	place := regexp.MustCompile(`\{(\w+)\}`)
 	forms := map[string][]string{
-		"disk.gone": {"safe"}, "raid.missing": {"more", "unknown"}, "raid.copying": {"more", "unknown"}, "memory.full": {"rest", "free"},
+		"disk.gone": {"safe", "lost"}, "disk.failing": {"before"}, "disk.old": {"before"}, "raid.missing": {"more", "unknown", "lost"}, "raid.copying": {"more", "unknown"}, "storage.gone": {"other"}, "memory.full": {"rest", "free"},
 	}
 	values := map[string]string{
 		"looking": "what", "unseen": "what", "disk.gone": "disk serial date size", "raid.missing": "storage n", "storage.gone": "storage date",
-		"storage.readonly": "storage", "disk.failing": "disk", "storage.full": "storage free", "raid.copying": "storage percent",
-		"storage.faults": "disk n", "disk.old": "disk n", "disk.hot": "disk temp limit", "memory.full": "name size",
+		"storage.readonly": "storage", "disk.failing": "disk date", "asleep": "what", "job.skipped": "job time", "storage.full": "storage free", "raid.copying": "storage percent",
+		"storage.faults": "disk n", "disk.old": "disk n date", "disk.hot": "disk temp limit", "memory.full": "name size",
 		"app.failing": "app n", "app.stopped": "app time", "app.sick": "app",
 		"job.failed": "job time", "job.late": "job time every", "job.stopped": "job", "service.failed": "service",
 	}
 	for _, key := range Keys {
 		parts := append([]string{"title", "text"}, forms[key]...)
-		if key != "looking" && key != "unseen" {
+		if key != "looking" && key != "unseen" && key != "asleep" {
 			parts = append(parts, "do")
 		}
 		for _, part := range parts {
@@ -554,6 +778,11 @@ func TestFindingsHaveWords(t *testing.T) {
 					t.Errorf("%s.%s: nobody gives {%s}", key, part, m[1])
 				}
 			}
+		}
+	}
+	for _, kind := range []string{"health", "storage", "job"} {
+		if !strings.Contains(words.T("what."+kind), "{name}") {
+			t.Errorf("no words for one %s", kind)
 		}
 	}
 	for _, g := range groups {

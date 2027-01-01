@@ -106,7 +106,7 @@ Only two small programs always run. The one that needs root starts when it is ne
 
 ## What it will run on
 
-Debian 13 on a 64-bit PC with 2 GB of memory or more, and a disk for your files. It does not matter who made the computer: every server gets the same panel, with one gauge for each disk.
+Debian 13 on a 64-bit PC with 2 GB of memory or more, and a disk for your files. It does not matter who made the computer: every server gets the same panel, with one gauge for each disk. It shows the apps in Docker and the timers of systemd, not Podman or cron.
 
 ## Where it is now
 

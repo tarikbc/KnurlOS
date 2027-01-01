@@ -31,7 +31,7 @@ const unseen = server => server.findings.filter(f => f.key == 'unseen').flatMap(
 // blind says that the values of a group are old or missing, so nobody may see them as true.
 export const blind = (server, group) => unseen(server).includes(group)
 
-const parts = {disks: {about: ['disk', 'storage'], what: ['disks', 'health', 'healths']}, jobs: {about: ['job'], what: ['jobs', 'job']}}
+const parts = {disks: {about: ['disk', 'storage'], what: ['disks', 'health', 'healths', 'storage']}, jobs: {about: ['job'], what: ['jobs', 'job']}}
 
 // faults gives the findings for one part of the server.
 export const faults = (server, part) => server.findings.filter(f => parts[part]?.about.includes(f.about.split(':')[0]) ||

@@ -62,9 +62,9 @@ func when(text string) time.Time {
 func ownTimers(s source) []string {
 	const dir = "etc/systemd/system"
 	entries, _ := os.ReadDir(s.path(dir))
-	var names []string
+	var names, many []string // many: a file for more than one timer, "restic@"
 	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".timer") || strings.HasSuffix(e.Name(), "@.timer") || e.IsDir() {
+		if !strings.HasSuffix(e.Name(), ".timer") || e.IsDir() {
 			continue
 		}
 		if e.Type()&os.ModeSymlink != 0 {
@@ -73,7 +73,19 @@ func ownTimers(s source) []string {
 				continue // turned off for good, or a timer of Debian
 			}
 		}
+		if one, ok := strings.CutSuffix(e.Name(), "@.timer"); ok {
+			many = append(many, one+"@")
+			continue
+		}
 		names = append(names, e.Name())
+	}
+	// "systemctl enable restic@photos.timer" makes a link with this name.
+	links, _ := filepath.Glob(s.path(dir + "/*.wants/*@?*.timer"))
+	for _, l := range links {
+		name := filepath.Base(l)
+		if slices.Contains(many, name[:strings.Index(name, "@")+1]) && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
 	}
 	return names
 }
@@ -93,12 +105,15 @@ func timers(ctx context.Context, s source, now time.Time) ([]Job, error) {
 	for _, name := range names {
 		if t := found[name]; t["LoadState"] == "loaded" && t["Unit"] != "" {
 			services = append(services, t["Unit"])
+			continue
 		}
+		// systemd does not run a timer with a mistake in its file.
+		jobs = append(jobs, Job{ID: name, Name: strings.TrimSuffix(name, ".timer"), Result: "unreadable"})
 	}
 	if len(services) == 0 {
 		return jobs, nil
 	}
-	if out, err = output(ctx, "systemctl", append([]string{"show", "--property=Id,Type,Description,ActiveState,SubState,Result,ExecMainStartTimestamp,ExecMainExitTimestamp"}, services...)...); err != nil {
+	if out, err = output(ctx, "systemctl", append([]string{"show", "--property=Id,Type,Description,ActiveState,SubState,Result,ExecMainStartTimestamp,ExecMainExitTimestamp,InactiveExitTimestamp,InactiveEnterTimestamp"}, services...)...); err != nil {
 		return nil, err
 	}
 	units := show(out)
@@ -115,6 +130,7 @@ func timers(ctx context.Context, s source, now time.Time) ([]Job, error) {
 		if err := lastRun(ctx, s, &job, t, u); err != nil {
 			return nil, err
 		}
+		job.Skipped = skipped(job, when(t["LastTriggerUSec"]), now, s.up())
 		jobs = append(jobs, job)
 	}
 	return jobs, nil
@@ -136,11 +152,17 @@ func next(s source, t map[string]string, now time.Time) time.Time {
 		return at
 	}
 	after, ok := span(t["NextElapseUSecMonotonic"])
-	up, err := strconv.ParseFloat(strings.Split(s.text("proc/uptime")+" ", " ")[0], 64)
-	if !ok || err != nil {
+	up := s.up()
+	if !ok || up == 0 {
 		return time.Time{}
 	}
-	return now.Add(after - time.Duration(up*float64(time.Second))).Truncate(time.Second)
+	return now.Add(after - up).Truncate(time.Second)
+}
+
+// up is how long the server runs, 0 if nobody knows it.
+func (s source) up() time.Duration {
+	up, _ := strconv.ParseFloat(strings.Split(s.text("proc/uptime")+" ", " ")[0], 64)
+	return time.Duration(up * float64(time.Second))
 }
 
 var (
@@ -204,6 +226,12 @@ func lastRun(ctx context.Context, s source, job *Job, t, u map[string]string) er
 		job.Start, job.Result = start, "running"
 		return nil
 	}
+	// Its first command can fail before the main program starts. So the times of the
+	// main program are missing, or they are from another day.
+	if from, to := when(u["InactiveExitTimestamp"]), when(u["InactiveEnterTimestamp"]); u["ActiveState"] == "failed" && to.After(end) {
+		job.Start, job.End, job.Result = from, to, "failed"
+		return nil
+	}
 	if !end.IsZero() {
 		job.Start, job.End, job.Result = start, end, "ok"
 		if u["Result"] != "success" || u["ActiveState"] == "failed" {
@@ -213,7 +241,7 @@ func lastRun(ctx context.Context, s source, job *Job, t, u map[string]string) er
 	}
 	// It did not run since the server started. systemd then says "success" for
 	// all of them, so only the journal knows.
-	r, err := fromJournal(ctx, s, job.ID, u["Type"] == "oneshot")
+	r, err := fromJournal(ctx, s, job.ID, t["LastTriggerUSec"], u["Type"] == "oneshot")
 	if err != nil {
 		return err
 	}
@@ -227,7 +255,29 @@ func lastRun(ctx context.Context, s source, job *Job, t, u map[string]string) er
 	return nil
 }
 
+// skipped gives the time when the timer started the job, if nothing ran then:
+// systemd can skip it, for example because a folder is not there, and calls this a
+// success.
+func skipped(job Job, trigger, now time.Time, up time.Duration) time.Time {
+	last := job.End
+	if last.IsZero() {
+		last = job.Start
+	}
+	switch {
+	case !strings.HasSuffix(job.ID, ".service"):
+		return time.Time{} // nobody says when it ran
+	case job.Result == "running", trigger.IsZero(), now.Sub(trigger) < time.Minute:
+		return time.Time{} // it can still start
+	case last.IsZero() && trigger.Before(now.Add(-up)):
+		return time.Time{} // the journal does not have it any more
+	case trigger.Sub(last) < time.Minute:
+		return time.Time{}
+	}
+	return trigger
+}
+
 type oldRun struct {
+	trigger    string // the answer is true until the timer comes again
 	start, end time.Time
 	result     string
 }
@@ -245,9 +295,9 @@ const (
 // job is looked up one time.
 var journal sync.Map // of oldRun, by the root and the service
 
-func fromJournal(ctx context.Context, s source, service string, oneshot bool) (oldRun, error) {
+func fromJournal(ctx context.Context, s source, service, trigger string, oneshot bool) (oldRun, error) {
 	key := string(s) + "\n" + service
-	if known, ok := journal.Load(key); ok {
+	if known, ok := journal.Load(key); ok && known.(oldRun).trigger == trigger {
 		return known.(oldRun), nil
 	}
 	args := []string{"--output=json", "--output-fields=MESSAGE_ID", "--quiet", "--no-pager", "--lines=8", "_PID=1", "UNIT=" + service}
@@ -280,6 +330,7 @@ func fromJournal(ctx context.Context, s source, service string, oneshot bool) (o
 			r.end, r.result = at, "failed"
 		}
 	}
+	r.trigger = trigger
 	journal.Store(key, r)
 	return r, nil
 }
@@ -354,6 +405,9 @@ func merge(job *Job, file jobFile, result string, interval time.Duration) {
 		return
 	}
 	job.Files, job.Bytes = file.Files, file.Bytes
+	if file.End.After(job.Skipped) {
+		job.Skipped = time.Time{}
+	}
 	if job.Result == "unknown" || job.Result == "never" {
 		job.Start, job.End, job.Result = file.Start, file.End, result
 	}

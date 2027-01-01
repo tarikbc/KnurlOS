@@ -242,8 +242,14 @@ func TestInstall(t *testing.T) {
 		}},
 		{"an update keeps the owner and the session", func(t *testing.T) {
 			v.look() // the helper of the old version runs now
+			// Pages are open during the update, and ask all the time.
+			v.must(`sudo systemd-run -q --unit pages -p User=knurlos sh -c "while :; do curl -s -m 5 --unix-socket /run/knurlos-helper.sock http://helper/look >/dev/null; done"`)
 			old := v.must("knurlos version")
 			out := v.must("sudo apt-get install -y ./newer.deb 2>&1")
+			v.must("sudo systemctl stop pages")
+			if out, err := v.Run("systemctl is-active knurlos-helper.socket"); err != nil {
+				t.Errorf("nobody can ask the helper, its socket is %s:\n%s", out, v.must("sudo journalctl -q --no-pager -u knurlos-helper.socket"))
+			}
 			if strings.Contains(out, "code:") || strings.Contains(out, "https://") {
 				t.Errorf("an update shows the welcome text:\n%s", out)
 			}

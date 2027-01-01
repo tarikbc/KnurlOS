@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -311,6 +313,55 @@ func TestEndsWhenIdle(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Error("it does not end")
+	}
+}
+
+// A disk can hold a program for hours, and nothing ends it. systemd cannot end the
+// helper then either, and the panel would get no answer at all.
+func TestStaysWhileAProgramHangs(t *testing.T) {
+	t.Parallel()
+	r := server()
+	var hangs atomic.Bool
+	hangs.Store(true)
+	r.hangs = hangs.Load
+	socket, ended := start(t, r, me(), 100*time.Millisecond)
+	select {
+	case <-ended:
+		t.Fatal("it ended, and its program did not")
+	case <-time.After(600 * time.Millisecond):
+	}
+	if _, err := Ask(context.Background(), socket); err != nil {
+		t.Error(err)
+	}
+	hangs.Store(false)
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Error("the program ended, and the helper did not")
+	}
+}
+
+// Each one waits a little longer than the one that it asks. Else the page says that
+// the server does not answer, and the panel knew why.
+func TestLimitsFit(t *testing.T) {
+	number := func(file, form string) time.Duration {
+		text, err := os.ReadFile(filepath.Join("../..", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := regexp.MustCompile(form).FindSubmatch(text)
+		if m == nil {
+			t.Fatalf("%s has no %s", file, form)
+		}
+		n, _ := strconv.ParseFloat(string(m[1]), 64)
+		return time.Duration(n * float64(time.Second))
+	}
+	page := number("web/src/live.js", `oneTry = (\d+)e3`)
+	if askTime < 2*waitTime+time.Second || askTime > page-time.Second {
+		t.Errorf("the helper needs up to %v, the panel waits %v, the page waits %v", 2*waitTime, askTime, page)
+	}
+	if stop := number("packaging/systemd/knurlos-helper.service", `(?m)^TimeoutStopSec=(\d+)$`); stop < waitTime+time.Second || stop > 10*time.Second {
+		t.Errorf("systemd waits %v for the end", stop)
 	}
 }
 

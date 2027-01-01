@@ -68,9 +68,8 @@ func (s *Store) SessionPerson(ctx context.Context, token string) (Person, error)
 	}
 	// A time in the future comes from a wrong clock that is correct now.
 	if quiet >= seenEvery || quiet <= -seenEvery {
-		if _, err := s.db.ExecContext(ctx, "UPDATE session SET seen = ? WHERE token_hash = ?", now.Unix(), tokenHash(token)); err != nil {
-			return Person{}, err
-		}
+		_, err := s.db.ExecContext(ctx, "UPDATE session SET seen = ? WHERE token_hash = ?", now.Unix(), tokenHash(token))
+		s.saved(ctx, err)
 	}
 	return p, nil
 }

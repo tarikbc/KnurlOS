@@ -23,9 +23,11 @@ done
 if [ -d /run/systemd/system ]; then
 	systemctl --system daemon-reload >/dev/null || true
 	if [ -n "$2" ]; then
-		# The next question starts the new helper.
-		deb-systemd-invoke stop knurlos-helper.service >/dev/null || true
-		deb-systemd-invoke restart knurlos-helper.socket knurlos-panel.service knurlos-gate.service >/dev/null || true
+		# The next question starts the new helper. Both stop together: a question
+		# between them starts the old one again, and then the socket stays closed.
+		deb-systemd-invoke stop knurlos-helper.socket knurlos-helper.service >/dev/null || true
+		deb-systemd-invoke start knurlos-helper.socket >/dev/null || true
+		deb-systemd-invoke restart knurlos-panel.service knurlos-gate.service >/dev/null || true
 	else
 		# If one does not start, the next step says why in plain words.
 		deb-systemd-invoke start knurlos-helper.socket knurlos-panel.service knurlos-gate.service >/dev/null 2>&1 || true
