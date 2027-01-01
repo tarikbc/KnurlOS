@@ -74,6 +74,28 @@ socketserver.UnixStreamServer("control.sock", Receiver).serve_forever()
 	time.Sleep(2 * time.Second)
 	report("true")
 	wait("job.failed resolved", 1)
+	// A poll of mountinfo consumes its change marker. There must be exactly
+	// one epoll registration for the persistent mountinfo descriptor.
+	v.must(`sudo python3 -B - "$(systemctl show -P MainPID knurlos-panel)" <<'PYTHON'
+import os, pathlib, re, sys
+proc = pathlib.Path("/proc") / sys.argv[1]
+watchers = {}
+for fd in (proc / "fd").iterdir():
+    try:
+        dest = os.readlink(fd)
+        if dest.endswith("/mountinfo"):
+            watchers[int(fd.name)] = 0
+    except FileNotFoundError:
+        pass
+for info in (proc / "fdinfo").iterdir():
+    try:
+        for n in re.findall(r"^tfd:\s+(\d+) ", info.read_text(), re.MULTILINE):
+            if int(n) in watchers:
+                watchers[int(n)] += 1
+    except FileNotFoundError:
+        pass
+assert list(watchers.values()) == [1], watchers
+PYTHON`)
 	// Now the failure comes from a real service with a timer.
 	v.must(`printf '[Service]\nType=oneshot\nExecStart=/usr/bin/test -e /run/pass\n' | sudo tee /etc/systemd/system/personal.service >/dev/null
  printf '[Timer]\nOnActiveSec=1d\n' | sudo tee /etc/systemd/system/personal.timer >/dev/null
@@ -97,6 +119,14 @@ socketserver.UnixStreamServer("control.sock", Receiver).serve_forever()
 	v.must(`sudo umount /mnt/media && sudo mount ` + atDisk + `SAMPLE /mnt/media && sudo truncate -s0 /mnt/media/data`)
 	wait("storage.readonly resolved", 1)
 	wait("storage.full resolved", 1)
+	// Exercise repeated changes after udev settled, without a browser or
+	// any other event to mask a missed transition.
+	for n := 2; n <= 4; n++ {
+		v.must("sudo umount /mnt/media && sudo mount -o ro " + atDisk + "SAMPLE /mnt/media")
+		wait("storage.readonly open", n)
+		v.must("sudo umount /mnt/media && sudo mount " + atDisk + "SAMPLE /mnt/media")
+		wait("storage.readonly resolved", n)
+	}
 	v.must("sudo umount /mnt/media")
 	// Remember the disk once, then unplug it with all pages closed.
 	v.must("sudo knurlos status >/dev/null")
