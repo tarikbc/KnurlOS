@@ -93,6 +93,7 @@ function draw(way = '') {
   // This page may ask the safe address that the server had when the page came.
   if (state.server) phone(panel, state.server.address, state.server.now)
   if (state.server) panel.allowed ??= panel.cameIn && state.server.address?.domain || ''
+  if (place.part != 'alerts') panel.alerts = null
   if (place.part != 'address' && !panel.turn?.domain) panel.turn = null
   const lock = unlockScreen(state, panel)
   const [name, inside] = lock ? ['unlock', lock] : content(state, place), old = screen.firstElementChild, focus = document.activeElement, first = !frame.isConnected

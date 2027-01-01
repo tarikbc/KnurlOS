@@ -45,6 +45,15 @@ func Run(ctx context.Context, stateDir, runDir string, source Source) error {
 	defer commands.Close()
 
 	server := &watch{Source: source, store: store}
+	if gate, ok := source.Address.(transitionGate); ok {
+		observer := newObserver(server, gate)
+		observer.events = watchSources
+		server.Alerts = observer
+		work, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); _ = observer.Observe(work, observer.live) }()
+		defer func() { stop(); <-done }()
+	}
 	servers := []*http.Server{
 		newServerFor(handler(store, people.NewLimiter(), server, web.Files())),
 		newServerFor(control(store, server)),

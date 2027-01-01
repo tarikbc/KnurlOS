@@ -11,16 +11,18 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/tarikbc/KnurlOS/internal/delivery"
 )
 
 // SocketName is the socket where the gate answers the panel, in the run folder of
 // the gate.
 const SocketName = "control.sock"
 
-var errorNames = map[string]error{"domain_wrong": ErrDomain, "token_form": ErrToken, "no_network": ErrReach, "no_address": ErrNone}
+var errorNames = map[string]error{"invalid_destination": delivery.ErrInvalid, "not_found": delivery.ErrUnknown, "unavailable": delivery.ErrUnavailable, "domain_wrong": ErrDomain, "token_form": ErrToken, "no_network": ErrReach, "no_address": ErrNone}
 
 // Handler answers the panel. Only the panel can open the socket.
-func Handler(a *Address) http.Handler {
+func Handler(a *Address, services ...delivery.Service) http.Handler {
 	send := func(w http.ResponseWriter, v any, err error) {
 		w.Header().Set("Content-Type", "application/json")
 		if err != nil {
@@ -52,6 +54,9 @@ func Handler(a *Address) http.Handler {
 		left, err := a.Stop(r.Context())
 		send(w, append([]string{}, left...), err)
 	})
+	if len(services) > 0 && services[0] != nil {
+		deliveryRoutes(calls, services[0], send)
+	}
 	return calls
 }
 

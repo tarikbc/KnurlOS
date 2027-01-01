@@ -20,13 +20,14 @@ const domain = "nas.example.net"
 // safeAddress is the part of the gate that makes the address. The real one is in
 // test/address. Here the test says how far it is.
 type safeAddress struct {
-	mu     sync.Mutex
-	status address.Status
-	err    error
-	set    []address.Setting
-	again  []bool
-	left   []string
-	asked  int
+	settings channels
+	mu       sync.Mutex
+	status   address.Status
+	err      error
+	set      []address.Setting
+	again    []bool
+	left     []string
+	asked    int
 }
 
 func (a *safeAddress) Status(context.Context) (address.Status, error) {

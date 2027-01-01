@@ -445,3 +445,12 @@ input:focus-visible + .tick { outline: 2px solid var(--ink); outline-offset: 3px
   .unlock h1 { font-size: 40px; line-height: 1.12 }
   .unlock .lead { font-size: 19px; line-height: 1.4 }
 }
+
+/* Alert settings */
+.alerts { max-width: 520px; overflow-wrap: anywhere }
+.alerts .small { margin: 12px 0 }
+.alerts .back { margin: 14px 0 8px }
+.alert-heading { font-size: 24px; line-height: 1.2; font-weight: 500; margin: 12px 0 8px; text-wrap: balance }
+.alerts .note { margin: 18px 0 }
+.alerts .form + .link { margin-inline: auto }
+.alerts .field label { overflow-wrap: anywhere }

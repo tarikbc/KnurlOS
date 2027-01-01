@@ -48,6 +48,8 @@ func handler(s *people.Store, l *people.Limiter, server *watch, files fs.FS) htt
 	a := &api{disks: attempts{limit: people.NewLimiter()}, store: s, limit: l, codes: people.NewLimiter(), watch: server, mark: rand.Text()}
 	calls := http.NewServeMux()
 	a.deviceRoutes(calls)
+	a.deliveryRoutes(calls)
+	a.signalRoutes(calls)
 	calls.HandleFunc("GET /api/unlock", a.owner(a.diskState))
 	calls.HandleFunc("POST /api/unlock", a.owner(a.openDisks))
 	calls.HandleFunc("GET /api/state", a.state)
