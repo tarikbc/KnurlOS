@@ -40,7 +40,9 @@ func Run(ctx context.Context, l net.Listener, allow uint32) error {
 	return run(ctx, l, allow, idleTime, newHelper(readers{
 		root: root,
 		disks: func(ctx context.Context) (look.Part[[]look.Storage], look.Part[[]look.Disk]) {
-			return look.Disks(ctx, root)
+			stores, disks := look.Disks(ctx, root)
+			storage.CareFacts(stores.Values)
+			return stores, disks
 		},
 		health:   look.HealthOf,
 		memory:   func() look.Part[look.Memory] { return look.Memories(root) },

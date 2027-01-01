@@ -121,13 +121,17 @@ func serve(ctx context.Context, r Request) (Result, error) {
 		if j != nil {
 			return Result{Job: j}, nil
 		}
-	case "preview", "plan", "scan":
+	case "preview", "plan", "scan", "recheck":
 	default:
 		return res, errBad
 	}
 	inv, err := Scan(ctx, "/")
 	if err != nil {
 		return res, err
+	}
+	if r.Op == "recheck" {
+		job, e := jobs.recheck(ctx, r.ID, r.Actor, inv, Reconcile)
+		return Result{Job: job}, e
 	}
 	if r.Op == "scan" {
 		last, err := jobs.latest()

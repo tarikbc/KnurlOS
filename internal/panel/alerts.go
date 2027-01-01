@@ -371,7 +371,7 @@ func sourceOf(dir, name string) string {
 		}
 	case "/run/systemd/units", "/etc/systemd/system":
 		unit := strings.TrimPrefix(name, "invocation:")
-		if unit == "knurlos-open.service" || unit == "knurlos-data.target" || unit == "srv-knurl.mount" {
+		if unit == "knurlos-care.service" || unit == "knurlos-storage.service" || unit == "knurlos-open.service" || unit == "knurlos-data.target" || unit == "srv-knurl.mount" {
 			return "disks"
 		}
 		if strings.HasPrefix(unit, "knurlos-") {

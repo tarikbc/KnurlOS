@@ -73,6 +73,7 @@ func modes() []mode {
 				})
 			})
 		}},
+		{"care", "run scheduled disk checks (systemd starts this)", func(_, errs io.Writer) int { return serve(errs, storage.RunCare) }},
 		{"storage", "run a reviewed disk operation (systemd starts this)", func(_, errs io.Writer) int { return serve(errs, helper.RunStorage) }},
 		{"volume-worker", "inspect a file system in a private mount namespace", func(_, _ io.Writer) int { return storage.RunVolumeWorker() }},
 		{"open", "open registered disks (systemd starts this)", func(_, errs io.Writer) int { return serve(errs, helper.RunOpener) }},

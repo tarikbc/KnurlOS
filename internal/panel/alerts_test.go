@@ -2,13 +2,16 @@ package panel
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/tarikbc/KnurlOS/internal/alert"
 	"github.com/tarikbc/KnurlOS/internal/delivery"
+	"github.com/tarikbc/KnurlOS/internal/judge"
 	"github.com/tarikbc/KnurlOS/internal/look"
 	"github.com/tarikbc/KnurlOS/internal/people"
 	"github.com/tarikbc/KnurlOS/internal/unlock"
@@ -176,6 +179,8 @@ func TestAlertSources(t *testing.T) {
 		{"/run/systemd/units", "invocation:copy.service", "jobs"},
 		{"/run/systemd/units", "invocation:knurlos-helper.service", ""},
 		{"/run/systemd/units", "invocation:knurlos-open.service", "disks"},
+		{"/run/systemd/units", "invocation:knurlos-care.service", "disks"},
+		{"/run/systemd/units", "invocation:knurlos-storage.service", "disks"},
 		{"/var/lib/knurlos-jobs", "copy.json", "jobs"},
 		{"/var/lib/smartmontools", "smartd.TEST.state", "health"},
 		{"/var/lib/knurlos-jobs", "copy.tmp", ""},
@@ -486,5 +491,43 @@ func TestAlertReplacementWaitsForEvidence(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("the first unavailable read lost a replacement phone's warning")
+	}
+}
+
+// A verified repair belongs in the panel. The owner needs one redacted
+// incident if the check found damage with no usable copy.
+func TestQuietDiskCare(t *testing.T) {
+	now := time.Now()
+	f := look.Facts{}
+	f.Disks.At, f.Storages.At = now, now
+	f.Disks.Values = []look.Disk{{ID: "device", Name: "Private serial"}}
+	f.Storages.Values = []look.Storage{{ID: "account-data", Name: "Private name", Disks: []string{"device"}, Faults: map[string]uint64{"device": 1}}}
+	o := newObserver(&watch{}, nil)
+	take := func(care string, previous []alert.Incident) []alert.Change {
+		f.Storages.Values[0].Care = care
+		o.Live(judge.Judge(f, nil, now), f, nil, now)
+		return alert.Changes(previous, <-o.live, now)
+	}
+	if got := take("", nil); len(got) != 1 || got[0].Severity != "warn" {
+		t.Fatal("legacy counter changed", got)
+	}
+	for _, s := range []string{"running", "repaired"} {
+		if got := take(s, nil); len(got) != 0 {
+			t.Fatal(s, got)
+		}
+	}
+	f.Storages.Values[0].Faults = nil
+	got := take("damage", nil)
+	if len(got) != 1 || got[0].Severity != "bad" || got[0].Key != "storage.faults" || strings.Contains(fmt.Sprint(got), "Private") {
+		t.Fatal(got)
+	}
+	if more := take("damage", got); len(more) != 0 {
+		t.Fatal("repeated warning", more)
+	}
+	if more := take("running", got); len(more) != 0 {
+		t.Fatal("a new check cleared a fault", more)
+	}
+	if more := take("verified", got); len(more) != 1 || more[0].Transition != "resolved" {
+		t.Fatal("verified fix did not clear the incident", more)
 	}
 }

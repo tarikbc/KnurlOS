@@ -367,6 +367,9 @@ func createPlatform(ctx context.Context, p Plan, pass, paper []byte, layout Layo
 			return err
 		}
 	}
+	if err := storeEvidence(ctx, cfg, layout); err != nil {
+		return err
+	}
 	if err := register(ctx, cfg, nil); err != nil {
 		return err
 	}
