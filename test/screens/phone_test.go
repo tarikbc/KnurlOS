@@ -28,13 +28,21 @@ func onPhone(s *site) *device {
 	return d
 }
 
+// The account row and the tray share the title "Add this device".
+// Wait for the tray itself and its movement before clicking the field.
+func (d *device) openPasskeyForm() {
+	d.t.Helper()
+	d.tap("Turn it on")
+	d.see("Type your password one time")
+	d.rests()
+}
+
 func TestPasskeyDevice(t *testing.T) {
 	t.Parallel()
 	s := phoneSite(t)
 	d := onPhone(s)
 	d.see("Turn it on")
-	d.tap("Turn it on")
-	d.see("Add this device")
+	d.openPasskeyForm()
 	d.fill("Password", "wrong")
 	d.tap("Add this device")
 	d.see("This password is not correct")
@@ -115,8 +123,7 @@ func phoneView(t *testing.T, place string) *device {
 	d.see("Turn it on")
 	switch place {
 	case "add":
-		d.tap("Turn it on")
-		d.see("Add this device")
+		d.openPasskeyForm()
 	case "qr":
 		d.tap("Server")
 		d.open("You")
@@ -124,9 +131,7 @@ func phoneView(t *testing.T, place string) *device {
 		d.see(domain, "On an iPhone", "On an Android phone")
 		d.wait("missing QR code", "document.querySelector('img.qr')?.naturalWidth > 0")
 	case "face", "remove":
-		d.tap("Turn it on")
-		d.see("Type your password one time")
-		d.rests()
+		d.openPasskeyForm()
 		d.fill("Password", "correct horse")
 		d.tap("Add this device")
 		d.wait("device was not added", "!!localStorage.device && !document.querySelector('dialog')")
@@ -191,9 +196,7 @@ func TestPhoneHomeName(t *testing.T) {
 	s := phoneSite(t)
 	d := onPhone(s)
 	d.see("Turn it on")
-	d.tap("Turn it on")
-	d.see("Type your password one time")
-	d.rests()
+	d.openPasskeyForm()
 	d.fill("Password", "correct horse")
 	d.tap("Add this device")
 	d.wait("passkey not added", "!document.querySelector('dialog') && !!localStorage.device")
@@ -255,9 +258,7 @@ func TestRemoveFromAnotherDevice(t *testing.T) {
 	s := phoneSite(t)
 	phone := onPhone(s)
 	phone.see("Turn it on")
-	phone.tap("Turn it on")
-	phone.see("Type your password one time")
-	phone.rests()
+	phone.openPasskeyForm()
 	phone.fill("Password", "correct horse")
 	phone.tap("Add this device")
 	phone.wait("passkey missing", "!!localStorage.device && !document.querySelector('dialog')")
