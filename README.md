@@ -45,6 +45,8 @@ The easy systems for home servers take the server away from you. They write over
 | **[First setup](https://tarikbc.github.io/KnurlOS/?state=setup&disks=4)** | Choose "Start with empty disks", then tap a disk to stop it and see which files stay |
 | **[The power failed](https://tarikbc.github.io/KnurlOS/?state=locked)** | Type any passphrase and watch the disks open. Type "wrong" to see it fail |
 | **[A disk stopped](https://tarikbc.github.io/KnurlOS/?state=disk)** | Tap "Show me how", and the picture changes the disk before you do |
+| **[Sign in](https://tarikbc.github.io/KnurlOS/?state=signin)** | Try “Sign in with this device” with an example passkey |
+| **[Safe address](https://tarikbc.github.io/KnurlOS/?tab=server&sub=network)** | Select the example name. Follow the steps without a token |
 | **[Files](https://tarikbc.github.io/KnurlOS/?tab=files)** | Drag, rename, delete and undo. On a computer, press Space to look at a photo |
 | **[Apps](https://tarikbc.github.io/KnurlOS/?tab=apps)** | Update Immich, and see which app uses the memory |
 | **[Hermes](https://tarikbc.github.io/KnurlOS/?tab=hermes)** | Ask it to restart Immich. It has to wait for your slide |
@@ -112,7 +114,7 @@ Debian 13 on a 64-bit PC with 2 GB of memory or more, and a disk for your files.
 
 The design is done, and I am writing the code now, in this order. Each part ends with something that a person can use.
 
-These screens are not drawings any more. This is the panel itself, with the data of an example server:
+I took these pictures in the panel with data from an example server.
 
 <div align="center">
 
@@ -121,6 +123,28 @@ These screens are not drawings any more. This is the panel itself, with the data
 </table>
 
 </div>
+
+### From a browser to the Home Screen
+
+I use one address for the panel and its passkeys. Each server owner chooses a name under their own domain.
+
+1. In **Server → Safe address**, enter a name such as `nas.example.net`. The name and its private IP address appear in public DNS.
+2. In Cloudflare, give the token **DNS Edit** and **Zone Read** for that zone only. The token can change all DNS records in that zone.
+3. Enter the token and your panel password in the panel. KnurlOS sets the main name and its `home.` name. It uses temporary TXT records for the certificate.
+4. Open the safe address and sign in again. In **Server → You**, select **Put the panel on your phone**. Scan the code on a computer or follow the steps on your phone.
+5. Open the app from the Home Screen. Select **Add this device** and confirm your panel password. Your device can now ask for Face ID, a fingerprint or its own code.
+
+A certificate does not give you a route home. Away from home, the phone still needs a working private network. If the connection fails, the panel shows the last disk readings in gray with their age. Signing out clears them.
+
+To remove a passkey, open **Server → You** and select the device. Resetting the password with a server code removes all passkeys and ends the old sessions. To remove the DNS records, use **Stop using this address** before you revoke the Cloudflare token.
+
+<div align="center">
+<table>
+<tr><td align="center"><img src="res/readme/now-address-ready.webp" width="190" alt="The main and home addresses and the certificate renewal date"><br><sub>The safe address</sub></td><td align="center"><img src="res/readme/now-phone-add.webp" width="190" alt="A password check before the device creates a passkey"><br><sub>Add a passkey</sub></td><td align="center"><img src="res/readme/now-phone-face.webp" width="190" alt="Device sign-in with a password option"><br><sub>Sign in on this device</sub></td><td align="center"><img src="res/readme/now-home-lost.webp" width="190" alt="The last disk readings in gray after a connection loss"><br><sub>When the connection stops</sub></td></tr>
+</table>
+</div>
+
+### Progress
 
 | | Part | Done when | |
 |---|---|---|---|
