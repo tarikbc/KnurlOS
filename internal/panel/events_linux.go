@@ -48,9 +48,12 @@ func watchSources(ctx context.Context, out chan<- string) {
 	if watch(events, syscall.EPOLLIN) != nil || watch(int(r.Fd()), syscall.EPOLLIN) != nil {
 		return
 	}
-	if f, err := os.Open("/proc/self/mountinfo"); err == nil {
-		defer f.Close()
-		_ = watch(int(f.Fd()), syscall.EPOLLPRI)
+	// Each poll of this descriptor consumes the kernel's mount change
+	// marker. os.Open also registers it with Go's network poller, which
+	// can consume EPOLLERR before our EPOLLPRI handler sees the event.
+	if fd, err := syscall.Open("/proc/self/mountinfo", syscall.O_RDONLY|syscall.O_CLOEXEC, 0); err == nil {
+		defer syscall.Close(fd)
+		_ = watch(fd, syscall.EPOLLPRI)
 	}
 	var ready [3]syscall.EpollEvent
 	var buf [8192]byte
