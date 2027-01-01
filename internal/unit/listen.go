@@ -16,3 +16,19 @@ func Listener() (net.Listener, error) {
 	defer f.Close()
 	return net.FileListener(f)
 }
+
+// Listen makes a socket. A file that is left from a crash goes away first.
+func Listen(path string, rights os.FileMode) (net.Listener, error) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, rights); err != nil {
+		l.Close()
+		return nil, err
+	}
+	return l, nil
+}

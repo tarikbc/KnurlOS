@@ -306,11 +306,16 @@ func TestNoVisitorAddress(t *testing.T) {
 	s.send("POST", "/api/signin", `{"name":"João","password":"correct horse"}`, "X-Forwarded-For: ").want(t, 400, `{"error":"bad_request"}`)
 }
 
+// logged gives all that the panel writes into the log in this test.
+func logged(t *testing.T) *bytes.Buffer {
+	log, old := new(bytes.Buffer), slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return log
+}
+
 func TestNothingSecretInTheLog(t *testing.T) {
-	var log bytes.Buffer
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	defer slog.SetDefault(old)
+	log := logged(t)
 
 	s := newServer(t)
 	code := s.code()

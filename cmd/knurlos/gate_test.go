@@ -2,6 +2,7 @@ package main
 
 import (
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,5 +36,22 @@ func TestGateSaysWhyItEnds(t *testing.T) {
 	t.Setenv("KNURLOS_PORT", "nonsense")
 	if code, _, errs := run(t, "gate"); code != 1 || !strings.Contains(errs, "KNURLOS_PORT") {
 		t.Fatalf("code %d, errs %q", code, errs)
+	}
+}
+
+// A typing mistake in gate.env must not close the only way in.
+func TestAddressConfig(t *testing.T) {
+	for _, c := range []struct{ address, acme, home, directory string }{
+		{"", "", "", ""},
+		{" 192.168.7.2 ", "https://ca.example/dir", "192.168.7.2", "https://ca.example/dir"},
+		{"192.168.7", "http://ca.example/dir", "", ""},
+		{"fe80::1", "x", "", ""},
+	} {
+		got := addressConfig(func(name string) string {
+			return map[string]string{"KNURLOS_ADDRESS": c.address, "KNURLOS_ACME": c.acme}[name]
+		})
+		if want, _ := netip.ParseAddr(c.home); got.Home != want || got.Directory != c.directory {
+			t.Errorf("%+v: %v %q", c, got.Home, got.Directory)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tarikbc/KnurlOS/internal/address"
 	"github.com/tarikbc/KnurlOS/internal/people"
 	"github.com/tarikbc/KnurlOS/web"
 )
@@ -28,6 +30,10 @@ type api struct {
 	limit *people.Limiter // for passwords
 	codes *people.Limiter // for codes: one address must not use up all tries
 	watch *watch
+
+	// mark is new after each start. With it the browser knows that the new address
+	// leads to this server and not to another one.
+	mark string
 }
 
 // Handler answers the requests that come from the gate. It trusts the address
@@ -37,7 +43,7 @@ func Handler(s *people.Store, l *people.Limiter, source Source, files fs.FS) htt
 }
 
 func handler(s *people.Store, l *people.Limiter, server *watch, files fs.FS) http.Handler {
-	a := &api{s, l, people.NewLimiter(), server}
+	a := &api{s, l, people.NewLimiter(), server, rand.Text()}
 	calls := http.NewServeMux()
 	calls.HandleFunc("GET /api/state", a.state)
 	calls.HandleFunc("POST /api/setup/check", a.setupCheck)
@@ -48,6 +54,11 @@ func handler(s *people.Store, l *people.Limiter, server *watch, files fs.FS) htt
 	calls.HandleFunc("GET /api/server", a.owner(a.server))
 	calls.HandleFunc("GET /api/log", a.owner(a.log))
 	calls.HandleFunc("POST /api/known/forget", a.owner(a.forget))
+	calls.HandleFunc("GET /api/address", a.owner(a.address))
+	calls.HandleFunc("POST /api/address", a.owner(a.setAddress))
+	calls.HandleFunc("DELETE /api/address", a.owner(a.stopAddress))
+	calls.HandleFunc("POST /api/address/again", a.owner(a.addressAgain))
+	calls.HandleFunc("GET /api/address/here", a.here)
 	calls.HandleFunc("/", a.unknown)
 
 	// Another page, also an app on another port of this server, must not change
@@ -59,7 +70,7 @@ func handler(s *people.Store, l *people.Limiter, server *watch, files fs.FS) htt
 
 	all := http.NewServeMux()
 	all.Handle("/api/", own.Handler(calls))
-	all.Handle("/", web.Handler(files))
+	all.Handle("/", web.Handler(files, a.mayAsk))
 	return all
 }
 
@@ -103,6 +114,11 @@ var failures = []struct {
 	{people.ErrNotKnown, http.StatusNotFound, "not_found"},
 	{errStillHere, http.StatusConflict, "still_here"},
 	{errHelperDown, http.StatusServiceUnavailable, "helper_down"},
+	{errGateDown, http.StatusServiceUnavailable, "gate_down"},
+	{address.ErrDomain, http.StatusBadRequest, "domain_wrong"},
+	{address.ErrToken, http.StatusBadRequest, "token_form"},
+	{address.ErrReach, http.StatusConflict, "no_network"},
+	{address.ErrNone, http.StatusConflict, "no_address"},
 }
 
 // fail answers with the name of a known error. All others are faults of the

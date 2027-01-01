@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net/netip"
 	"os"
 	"os/signal"
 	"os/user"
@@ -18,8 +20,10 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/tarikbc/KnurlOS/internal/address"
 	"github.com/tarikbc/KnurlOS/internal/gate"
 	"github.com/tarikbc/KnurlOS/internal/helper"
+	"github.com/tarikbc/KnurlOS/internal/home"
 	"github.com/tarikbc/KnurlOS/internal/panel"
 	"github.com/tarikbc/KnurlOS/internal/unit"
 	"github.com/tarikbc/KnurlOS/internal/welcome"
@@ -31,7 +35,8 @@ var version = "dev"
 
 const (
 	panelUser  = "knurlos"
-	runDir     = "/run/knurlos" // of the panel. The unit of the gate has no run folder of its own.
+	runDir     = "/run/knurlos" // of the panel
+	gateRunDir = "/run/knurlos-gate"
 	securePort = 443
 	plainPort  = 80
 )
@@ -52,7 +57,7 @@ func modes() []mode {
 	return []mode{
 		{"panel", "run the panel (systemd starts this)", func(_, errs io.Writer) int {
 			return serve(errs, func(ctx context.Context) error {
-				return panel.Run(ctx, os.Getenv("STATE_DIRECTORY"), os.Getenv("RUNTIME_DIRECTORY"), panel.Socket(helperSocket))
+				return panel.Run(ctx, os.Getenv("STATE_DIRECTORY"), os.Getenv("RUNTIME_DIRECTORY"), panel.Sockets(helperSocket, filepath.Join(gateRunDir, address.SocketName)))
 			})
 		}},
 		{"gate", "open the panel to the home network (systemd starts this)", func(_, errs io.Writer) int {
@@ -62,8 +67,8 @@ func modes() []mode {
 					return err
 				}
 				return gate.Run(ctx, gate.Config{
-					StateDir: os.Getenv("STATE_DIRECTORY"), PanelSocket: filepath.Join(runDir, "panel.sock"),
-					Port: port, PlainPort: plainPort,
+					StateDir: os.Getenv("STATE_DIRECTORY"), RunDir: os.Getenv("RUNTIME_DIRECTORY"), PanelSocket: filepath.Join(runDir, "panel.sock"),
+					Port: port, PlainPort: plainPort, Address: addressConfig(os.Getenv),
 				})
 			})
 		}},
@@ -118,6 +123,26 @@ func gatePort(value string) (int, error) {
 		return 0, fmt.Errorf("KNURLOS_PORT=%s cannot be the port. Use a number from 1 to 65535, but not %d", value, plainPort)
 	}
 	return port, nil
+}
+
+// addressConfig reads the two settings for the safe address. A value that is not
+// good must not close the gate, so it only goes to the log.
+func addressConfig(env func(string) string) (c address.Config) {
+	if value := strings.TrimSpace(env("KNURLOS_ADDRESS")); value != "" {
+		a, err := netip.ParseAddr(value)
+		if err == nil && a.Is4() {
+			c.Home = a
+		} else {
+			slog.Error("KNURLOS_ADDRESS is not an address such as 192.168.1.20, so I do not use it", "value", value)
+		}
+	}
+	// For tests: the test service of Let's Encrypt gives certificates that no browser trusts.
+	if value := strings.TrimSpace(env("KNURLOS_ACME")); strings.HasPrefix(value, "https://") {
+		c.Directory = value
+	} else if value != "" {
+		slog.Error("KNURLOS_ACME must start with https://, so I do not use it", "value", value)
+	}
+	return c
 }
 
 // noAnswer says why the panel gave no answer, and gives the result of the command.
@@ -192,7 +217,7 @@ func showWelcome(out, errs io.Writer) int {
 		fmt.Fprintln(errs, err)
 		return 1
 	}
-	addrs, err := welcome.HomeAddresses()
+	addrs, err := home.Addresses()
 	if err != nil {
 		fmt.Fprintln(errs, err)
 		return 1

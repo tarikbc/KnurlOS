@@ -50,7 +50,7 @@ func ask(h http.Handler, method, path string, headers ...string) *httptest.Respo
 }
 
 func TestCacheHeaders(t *testing.T) {
-	h := Handler(site())
+	h := Handler(site(), nil)
 	for path, want := range map[string][3]string{
 		"/":                         {"page", "no-cache", "text/html; charset=utf-8"},
 		"/a/0123456789ab/app.js":    {"script", "public, max-age=31536000, immutable", "text/javascript; charset=utf-8"},
@@ -65,7 +65,7 @@ func TestCacheHeaders(t *testing.T) {
 }
 
 func TestCompressedOnlyIfTheBrowserTakesIt(t *testing.T) {
-	h := Handler(site())
+	h := Handler(site(), nil)
 	for _, path := range []string{"/", "/a/0123456789ab/app.js"} {
 		plain, small := ask(h, "GET", path), ask(h, "GET", path, "Accept-Encoding: br, gzip")
 		if plain.Header().Get("Content-Encoding") != "" || small.Header().Get("Content-Encoding") != "gzip" {
@@ -91,7 +91,7 @@ func TestCompressedOnlyIfTheBrowserTakesIt(t *testing.T) {
 }
 
 func TestUnchangedPageIsNotSentAgain(t *testing.T) {
-	h := Handler(site())
+	h := Handler(site(), nil)
 	tag := ask(h, "GET", "/").Header().Get("ETag")
 	if w := ask(h, "GET", "/", "If-None-Match: "+tag); tag == "" || w.Code != 304 || w.Body.Len() != 0 {
 		t.Fatalf("%q: %d", tag, w.Code)
@@ -102,7 +102,7 @@ func TestUnchangedPageIsNotSentAgain(t *testing.T) {
 }
 
 func TestOtherPaths(t *testing.T) {
-	h := Handler(site())
+	h := Handler(site(), nil)
 	for _, path := range []string{"/x", "/a/", "/a/0123456789ab/", "/.gitkeep", "/index.html.gz", "/a/0123456789ab/app.js.gz", "/a/0123456789ab/none.js", "/a/../index.html"} {
 		if w := ask(h, "GET", path); w.Code != 404 {
 			t.Errorf("%s: %d %q", path, w.Code, w.Body)
@@ -118,7 +118,7 @@ func TestOtherPaths(t *testing.T) {
 
 // A page that a browser kept from before an update asks for a folder that is gone.
 func TestOldVersionLoadsThePageAgain(t *testing.T) {
-	w := ask(Handler(site()), "GET", "/a/ba9876543210/app.js")
+	w := ask(Handler(site(), nil), "GET", "/a/ba9876543210/app.js")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "location.reload()") || w.Header().Get("Cache-Control") != "no-store" ||
 		w.Header().Get("Content-Type") != "text/javascript; charset=utf-8" {
 		t.Fatalf("%d %v %s", w.Code, w.Header(), w.Body)
@@ -126,7 +126,7 @@ func TestOldVersionLoadsThePageAgain(t *testing.T) {
 }
 
 func TestSecurityHeaders(t *testing.T) {
-	w := ask(Handler(site()), "GET", "/")
+	w := ask(Handler(site(), nil), "GET", "/")
 	want := "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 	if got := w.Header().Get("Content-Security-Policy"); got != want {
 		t.Errorf("%q", got)
@@ -136,8 +136,30 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 }
 
+// The page may ask other addresses only if the panel says so, and no script may.
+func TestOtherAddresses(t *testing.T) {
+	also := []string{"https://nas.example.net:8443"}
+	h := Handler(site(), func(*http.Request) []string { return also })
+	got := ask(h, "GET", "/").Header().Get("Content-Security-Policy")
+	if want := strings.Replace(security, "connect-src 'self'", "connect-src 'self' https://nas.example.net:8443", 1); got != want || want == security {
+		t.Errorf("%q", got)
+	}
+	if got := ask(h, "GET", "/a/0123456789ab/app.js").Header().Get("Content-Security-Policy"); got != security {
+		t.Errorf("a script: %q", got)
+	}
+	// A browser that has this page already must get the new header with it.
+	tag := ask(h, "GET", "/").Header().Get("ETag")
+	if w := ask(h, "GET", "/", "If-None-Match: "+tag); w.Code != 304 || w.Header().Get("Content-Security-Policy") != got {
+		t.Errorf("%d %v", w.Code, w.Header())
+	}
+	also = nil
+	if got := ask(h, "GET", "/").Header().Get("Content-Security-Policy"); got != security {
+		t.Errorf("no other address: %q", got)
+	}
+}
+
 func TestWithoutTheScreens(t *testing.T) {
-	w := ask(Handler(fstest.MapFS{".gitkeep": {}}), "GET", "/")
+	w := ask(Handler(fstest.MapFS{".gitkeep": {}}, nil), "GET", "/")
 	if w.Code != 503 || !strings.Contains(w.Body.String(), "make web") {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}

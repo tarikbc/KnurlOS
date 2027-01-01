@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tarikbc/KnurlOS/internal/address"
 	"github.com/tarikbc/KnurlOS/internal/helper"
 	"github.com/tarikbc/KnurlOS/internal/judge"
 	"github.com/tarikbc/KnurlOS/internal/look"
@@ -19,17 +20,20 @@ import (
 
 // Source is where the facts about the server come from.
 type Source struct {
-	Look func(ctx context.Context) (look.Facts, error)
-	Log  func(ctx context.Context, kind, id string) ([]string, error)
+	Look    func(ctx context.Context) (look.Facts, error)
+	Log     func(ctx context.Context, kind, id string) ([]string, error)
+	Address Address
 }
 
-// Socket is the source of the real panel: the helper, which has more rights.
-func Socket(path string) Source {
+// Sockets is the source of the real panel: the helper, which has more rights, and
+// the gate, which has the network.
+func Sockets(helperPath, gatePath string) Source {
 	return Source{
-		Look: func(ctx context.Context) (look.Facts, error) { return helper.Ask(ctx, path) },
+		Look: func(ctx context.Context) (look.Facts, error) { return helper.Ask(ctx, helperPath) },
 		Log: func(ctx context.Context, kind, id string) ([]string, error) {
-			return helper.AskLog(ctx, path, kind, id)
+			return helper.AskLog(ctx, helperPath, kind, id)
 		},
+		Address: address.At(gatePath),
 	}
 }
 
@@ -40,6 +44,7 @@ type watch struct {
 	Source
 	store *people.Store
 	down  atomic.Bool
+	shut  atomic.Bool // the gate does not answer
 }
 
 // serverView is the answer of GET /api/server. The page takes each time from Now,
@@ -48,6 +53,7 @@ type serverView struct {
 	Now      time.Time       `json:"now"`
 	Findings []judge.Finding `json:"findings"`
 	Facts    look.Facts      `json:"facts"`
+	Address  *address.Status `json:"address"` // null if the gate does not answer
 }
 
 func (w *watch) look(ctx context.Context) (look.Facts, error) {
@@ -80,6 +86,11 @@ func (w *watch) view(ctx context.Context) (v serverView, err error) {
 	name(&f, known)
 	v.Now, f.Now = f.Now, time.Time{}
 	v.Findings, v.Facts = judge.Judge(f, known, v.Now), f
+	if a, err := w.addressNow(ctx); err != nil {
+		v.Findings = judge.Join(v.Findings, judge.Unseen("address"))
+	} else {
+		v.Findings, v.Address = judge.Join(v.Findings, judge.Address(a, v.Now)), &a
+	}
 	return v, nil
 }
 

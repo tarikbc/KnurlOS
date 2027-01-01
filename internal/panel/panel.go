@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -34,12 +33,12 @@ func Run(ctx context.Context, stateDir, runDir string, source Source) error {
 	}
 	defer store.Close()
 
-	screens, err := listen(filepath.Join(runDir, panelSocket), 0o660) // the gate is in our group
+	screens, err := unit.Listen(filepath.Join(runDir, panelSocket), 0o660) // the gate is in our group
 	if err != nil {
 		return err
 	}
 	defer screens.Close()
-	commands, err := listen(filepath.Join(runDir, controlSocket), 0o600)
+	commands, err := unit.Listen(filepath.Join(runDir, controlSocket), 0o600)
 	if err != nil {
 		return err
 	}
@@ -76,20 +75,4 @@ func Run(ctx context.Context, stateDir, runDir string, source Source) error {
 
 func newServerFor(h http.Handler) *http.Server {
 	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
-}
-
-// listen makes a socket. A file that is left from a crash goes away first.
-func listen(path string, rights os.FileMode) (net.Listener, error) {
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	l, err := net.Listen("unix", path)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(path, rights); err != nil {
-		l.Close()
-		return nil, err
-	}
-	return l, nil
 }

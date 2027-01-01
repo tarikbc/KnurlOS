@@ -1,6 +1,6 @@
 // What the panel says about a fault, and the one thing to do next. The words
 // are in words/en.json, the values come from the server.
-import {ago, all, each, memory, moment, on, size} from './format.js'
+import {ago, all, at, each, memory, moment, on, size} from './format.js'
 import {h, led, t} from './ui.js'
 
 const what = list => all(list.split(',').map(w => {
@@ -11,9 +11,15 @@ const what = list => all(list.split(',').map(w => {
 const forms = {
   free: v => size(+v), size: v => memory(+v), percent: v => Math.floor(v * 100),
   time: (v, now) => ago(now - moment(v)), date: v => on(moment(v)), every: v => each(+v), what,
+  next: v => at(moment(v)),
 }
 
-const say = (f, part, now) => t(`${f.key}.${part}`, Object.fromEntries(Object.entries(f.values).map(([k, v]) => [k, forms[k] ? forms[k](v, now) : v])))
+// why is a problem of the safe address. Its words can have the other values.
+function say(f, part, now) {
+  const values = Object.fromEntries(Object.entries(f.values).map(([k, v]) => [k, forms[k] ? forms[k](v, now) : v]))
+  if (values.why) values.why = t(`address.${values.why}`, values)
+  return t(`${f.key}.${part}`, values)
+}
 
 export const headline = f => say(f, 'title')
 

@@ -13,6 +13,8 @@ RestartSteps=4
 RestartMaxDelaySec=10
 
 User=knurlos
+# only for the socket of the gate
+SupplementaryGroups=knurlos-gate
 StateDirectory=knurlos
 StateDirectoryMode=0700
 RuntimeDirectory=knurlos

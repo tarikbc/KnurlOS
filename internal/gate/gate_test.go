@@ -3,10 +3,16 @@ package gate
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"net/netip"
@@ -16,6 +22,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tarikbc/KnurlOS/internal/address"
 )
 
 type fakePanel struct {
@@ -50,7 +58,7 @@ func open(t *testing.T, change func(*gate)) (*visitor, *fakePanel) {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	p := &fakePanel{path: filepath.Join(dir, "panel.sock")}
-	g, err := newGate(Config{StateDir: dir, PanelSocket: p.path})
+	g, err := newGate(Config{StateDir: dir, RunDir: dir, PanelSocket: p.path})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,5 +329,81 @@ func TestStopIsClean(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("it does not stop")
+	}
+}
+
+// offline is a network where nothing answers.
+type offline struct{}
+
+func (offline) RoundTrip(*http.Request) (*http.Response, error) { return nil, io.ErrUnexpectedEOF }
+
+// withAddress gives the gate a safe address from an earlier day.
+func withAddress(t *testing.T, g *gate) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := time.Now().Add(-time.Hour)
+	form := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: from, NotAfter: from.Add(90 * 24 * time.Hour), DNSNames: []string{"nas.example.net", "*.nas.example.net"}}
+	cert, err := x509.CreateCertificate(rand.Reader, form, form, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := "From: https://ca.example\n" + string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: secret})) + string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}))
+	for name, text := range map[string]string{
+		"address.pem":  all,
+		"setting.json": `{"domain":"nas.example.net","token":"secret-4711","reach":"home","state":{"step":"done"},"wrote":{"nas.example.net":"192.168.1.20","home.nas.example.net":"192.168.1.20"}}`,
+	} {
+		if err := os.WriteFile(filepath.Join(g.certs.dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.address = address.New(address.Config{Dir: g.certs.dir, Directory: "https://ca.example", Company: offline{}, Issuer: offline{},
+		Own: func() address.Own { return address.Own{Home: netip.MustParseAddr("192.168.1.20")} }})
+}
+
+func TestSafeAddress(t *testing.T) {
+	var dir string
+	v, p := open(t, func(g *gate) { withAddress(t, g); dir = g.certs.dir })
+	p.start(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "the panel") })
+	for name, safe := range map[string]bool{"nas.example.net": true, "home.nas.example.net": true, "other.example.net": false, "nas.local": false, "": false} {
+		c, err := tls.Dial("tcp", v.secure, &tls.Config{ServerName: name, InsecureSkipVerify: true})
+		if err != nil {
+			t.Fatalf("%q: %v", name, err)
+		}
+		if got := c.ConnectionState().PeerCertificates[0]; (got.VerifyHostname("nas.example.net") == nil) != safe {
+			t.Errorf("%q got the certificate for %v", name, got.DNSNames)
+		}
+		c.Close()
+	}
+	// This name has apps on other ports, and they answer without HTTPS.
+	if a, body := v.get(t, "https://"+v.secure+"/", "Host: nas.example.net"); body != "the panel" || a.Header.Get("Strict-Transport-Security") != "" {
+		t.Errorf("%q %v", body, a.Header)
+	}
+
+	socket := filepath.Join(dir, "control.sock")
+	if i, err := os.Stat(socket); err != nil || i.Mode().Perm() != 0o660 {
+		t.Errorf("the socket for the panel: %v, %v", i, err)
+	}
+	if s, err := address.At(socket).Status(t.Context()); err != nil || s.Domain != "nas.example.net" || s.Step != "done" {
+		t.Errorf("%+v, %v", s, err)
+	}
+	v.stop()
+	if err := <-v.end; err != nil {
+		t.Errorf("the end: %v", err)
+	}
+}
+
+// The gate opens also if the panel cannot ask for the address.
+func TestNoControlSocket(t *testing.T) {
+	v, p := open(t, func(g *gate) { g.run = filepath.Join(g.certs.dir, "none") })
+	p.start(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "the panel") })
+	if _, body := v.get(t, "https://"+v.secure+"/"); body != "the panel" {
+		t.Errorf("%q", body)
 	}
 }
