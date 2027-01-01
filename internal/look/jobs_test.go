@@ -168,10 +168,14 @@ func TestJobRuns(t *testing.T) {
 // A timer can start a job that systemd then skips: a condition is not met, or
 // another unit has a fault. systemd says "success", and the last good run stays.
 func TestJobIsSkipped(t *testing.T) {
+	// All fixtures share a single instant. A slow service lookup must not
+	// move the reference we compare a recorded trigger against.
+	reference := time.Now().UTC().Truncate(time.Second)
+	stamp := func(d time.Duration) string { return reference.Add(-d).Format(clock) }
 	ran := func(start, end time.Duration) []string {
-		return []string{"ExecMainStartTimestamp=" + ago(start), "ExecMainExitTimestamp=" + ago(end)}
+		return []string{"ExecMainStartTimestamp=" + stamp(start), "ExecMainExitTimestamp=" + stamp(end)}
 	}
-	trigger := func(d time.Duration) string { return "LastTriggerUSec=" + ago(d) }
+	trigger := func(d time.Duration) string { return "LastTriggerUSec=" + stamp(d) }
 	for _, c := range []struct {
 		name      string
 		timer     string
@@ -192,7 +196,7 @@ func TestJobIsSkipped(t *testing.T) {
 		{"before the server started, and the journal is empty", trigger(14 * time.Hour), nil, "", 0, true, "unknown"},
 	} {
 		root, _ := systemd(t, daily("a", c.timer), service("a", c.service...), "[]", map[string]string{"a.service": c.journal})
-		if j := jobsOf(t, root)["a.service"]; j.Skipped.IsZero() != c.nothing || !c.nothing && !near(j.Skipped, c.skipped) || j.Result != c.lastKnown {
+		if j := jobsOf(t, root)["a.service"]; j.Skipped.IsZero() != c.nothing || !c.nothing && !j.Skipped.Equal(reference.Add(-c.skipped)) || j.Result != c.lastKnown {
 			t.Errorf("%s: %+v", c.name, j)
 		}
 	}
