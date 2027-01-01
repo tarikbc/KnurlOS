@@ -17,6 +17,7 @@ import (
 
 	"github.com/tarikbc/KnurlOS/internal/look"
 	"github.com/tarikbc/KnurlOS/internal/unit"
+	"github.com/tarikbc/KnurlOS/internal/unlock"
 )
 
 const (
@@ -36,6 +37,7 @@ func Run(ctx context.Context, l net.Listener, allow uint32) error {
 	}
 	const root = "/"
 	return run(ctx, l, allow, idleTime, newHelper(readers{
+		root: root,
 		disks: func(ctx context.Context) (look.Part[[]look.Storage], look.Part[[]look.Disk]) {
 			return look.Disks(ctx, root)
 		},
@@ -129,6 +131,7 @@ func (v *visitor) Close() error {
 
 // readers are the functions of look. A test has its own.
 type readers struct {
+	root     string
 	disks    func(context.Context) (look.Part[[]look.Storage], look.Part[[]look.Disk])
 	health   func(context.Context, []look.Disk) look.Part[map[string]look.Health]
 	memory   func() look.Part[look.Memory]
@@ -175,6 +178,14 @@ func newHelper(r readers) *helper {
 func (h *helper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch {
+	case path == "/unlock" && r.Method == http.MethodGet:
+		ctx, cancel := context.WithTimeout(r.Context(), groupTime)
+		defer cancel()
+		p, err := unlock.Discover(ctx, h.read.root)
+		if err != nil {
+			p = unlock.Plan{State: "unknown"}
+		}
+		send(w, p)
 	case path != "/look" && path != "/log":
 		http.Error(w, "there is no such action", http.StatusNotFound)
 	case r.Method != http.MethodGet:

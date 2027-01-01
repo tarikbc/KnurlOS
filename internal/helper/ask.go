@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tarikbc/KnurlOS/internal/look"
+	"github.com/tarikbc/KnurlOS/internal/unlock"
 )
 
 // Socket is where systemd listens for the helper.
@@ -63,4 +64,9 @@ func ask(ctx context.Context, socket, path string, into any) error {
 	default:
 		return fmt.Errorf("the helper answered %s", a.Status)
 	}
+}
+
+func AskUnlock(ctx context.Context, socket string) (p unlock.Plan, err error) {
+	err = ask(ctx, socket, "/unlock", &p)
+	return
 }

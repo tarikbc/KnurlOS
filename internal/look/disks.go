@@ -677,3 +677,81 @@ func (s *survey) faults(uuid, path string) map[string]uint64 {
 	}
 	return faults
 }
+
+// Volumes uses the same udev snapshot as Disks. A mounted system partition
+// disqualifies the whole physical disk. A mapper must have one parent.
+func Volumes(ctx context.Context, root string) ([]Volume, []Storage, error) {
+	s := &survey{source: source(root), ids: map[string]string{}}
+	disks, err := s.readDisks(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	stores, err := s.readStorages()
+	if err != nil {
+		return nil, nil, err
+	}
+	sys := map[string]bool{}
+	foundRoot := false
+	for _, st := range stores {
+		if st.System {
+			foundRoot = true
+			for _, id := range st.Disks {
+				sys[id] = true
+			}
+		}
+	}
+	if !foundRoot {
+		return nil, nil, fmt.Errorf("cannot identify the system disk")
+	}
+	for line := range strings.Lines(s.text("proc/self/mountinfo")) {
+		f := strings.Fields(line)
+		if len(f) < 5 || !(f[4] == "/" || f[4] == "/efi" || f[4] == "/boot" || strings.HasPrefix(f[4], "/boot/")) {
+			continue
+		}
+		for _, b := range s.blocks {
+			if strings.TrimSpace(b.Number) == f[2] {
+				for _, id := range s.stack(b).disks {
+					sys[id] = true
+				}
+			}
+		}
+	}
+	var all []Volume
+	for _, b := range s.blocks {
+		if b.FSType != "crypto_LUKS" {
+			continue
+		}
+		v := Volume{UUID: b.UUID, Device: b.KName, Number: strings.TrimSpace(b.Number), Busy: true}
+		parents := s.stack(b).disks
+		if len(parents) == 1 {
+			for _, d := range disks {
+				if d.ID == parents[0] {
+					v.Serial = d.Serial
+					v.System = sys[d.ID]
+				}
+			}
+			if b.Type == "disk" || b.Type == "part" {
+				if len(b.Children) == 0 {
+					v.Busy = false
+				}
+				if len(b.Children) == 1 {
+					m := b.Children[0]
+					if m.Type == "crypt" && len(m.Children) == 0 {
+						v.Busy = false
+						v.Mapper = m.Name
+						v.Filesystem = m.UUID
+						v.Kind = m.FSType
+					}
+				}
+			}
+		}
+		all = append(all, v)
+	}
+	// Catch replacement by an unformatted disk with the same serial too.
+	for _, d := range disks {
+		if !slices.ContainsFunc(all, func(v Volume) bool { return v.Serial == d.Serial }) {
+			all = append(all, Volume{Serial: d.Serial, Device: d.Device, Busy: true, System: sys[d.ID]})
+		}
+	}
+	return all, stores, nil
+}

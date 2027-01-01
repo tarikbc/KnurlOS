@@ -170,3 +170,10 @@ func newPart[T any](at time.Time, values T, err error) Part[T] {
 		return Part[T]{At: at, Problem: Unreadable}
 	}
 }
+
+// Volume holds kernel identities for the root helper. Never send it to a page.
+type Volume struct {
+	UUID, Serial, Device, Number string
+	Mapper, Filesystem, Kind     string
+	System, Busy                 bool
+}
