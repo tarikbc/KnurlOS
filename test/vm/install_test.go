@@ -238,7 +238,7 @@ func TestInstall(t *testing.T) {
 			if log := v.must("sudo journalctl -q --no-pager"); strings.Contains(log, "secret-4711") {
 				t.Error("the token is in the log")
 			}
-			phone.want("DELETE", "/api/address", nil, 200, `"left":[]`)
+			phone.want("POST", "/api/address/stop", map[string]string{"password": password}, 200, `"left":[]`)
 			v.must("sudo test ! -e /var/lib/knurlos-gate/setting.json")
 			phone.wantPerson("João")
 		}},

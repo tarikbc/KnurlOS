@@ -114,6 +114,8 @@ func (a *api) samePerson(w http.ResponseWriter, r *http.Request, password string
 	return true
 }
 
+// addressAgain needs no password. It can only do again what the owner asked for
+// with the password, for the same name.
 func (a *api) addressAgain(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Take bool }
 	if !read(w, r, &in) {
@@ -126,7 +128,12 @@ func (a *api) addressAgain(w http.ResponseWriter, r *http.Request) {
 	send(w, http.StatusNoContent, nil)
 }
 
+// stopAddress needs the password: it deletes the name and the token.
 func (a *api) stopAddress(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Password string }
+	if !read(w, r, &in) || !a.samePerson(w, r, in.Password) {
+		return
+	}
 	left, err := a.watch.Address.Stop(r.Context())
 	if err != nil {
 		addressFailed(w, r, err)

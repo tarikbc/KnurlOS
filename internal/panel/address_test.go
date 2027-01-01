@@ -50,6 +50,8 @@ func withAddress(t *testing.T) (*server, *gate, string) {
 	return s, g, s.send("POST", "/api/signin", `{"name":"João","password":"correct horse"}`).session(t)
 }
 
+const yes = `{"password":"correct horse"}` // to stop the address
+
 const asked = `{"domain":"nas.example.net","token":"secret-4711","reach":"home","password":"correct horse"}`
 
 func TestAddress(t *testing.T) {
@@ -69,23 +71,25 @@ func TestAddress(t *testing.T) {
 	if len(g.again) != 2 || g.again[0] || !g.again[1] {
 		t.Errorf("%v", g.again)
 	}
-	s.send("DELETE", "/api/address", "", session).want(t, 200, `{"left":[]}`)
+	s.send("POST", "/api/address/stop", yes, session).want(t, 200, `{"left":[]}`)
 	g.left = []string{"nas.example.net"}
-	s.send("DELETE", "/api/address", "", session).want(t, 200, `{"left":["nas.example.net"]}`)
+	s.send("POST", "/api/address/stop", yes, session).want(t, 200, `{"left":["nas.example.net"]}`)
 }
 
-// Somebody with an open page, but without the password, cannot move the address.
+// Somebody with an open page, but without the password, cannot move or end the address.
 func TestAddressNeedsThePassword(t *testing.T) {
-	s, g, session := withAddress(t)
-	wrong := strings.Replace(asked, "correct horse", "wrong horse", 1)
-	for range 5 {
-		s.send("POST", "/api/address", wrong, session).want(t, 403, `{"error":"signin_wrong"}`)
-	}
-	if a := s.send("POST", "/api/address", asked, session); a.Code != 429 {
-		t.Errorf("it does not count the wrong tries: %d %s", a.Code, a.Body)
-	}
-	if len(g.set) != 0 {
-		t.Errorf("%+v", g.set)
+	for path, good := range map[string]string{"/api/address": asked, "/api/address/stop": yes} {
+		s, g, session := withAddress(t)
+		wrong := strings.Replace(good, "correct horse", "wrong horse", 1)
+		for range 5 {
+			s.send("POST", path, wrong, session).want(t, 403, `{"error":"signin_wrong"}`)
+		}
+		if a := s.send("POST", path, good, session); a.Code != 429 {
+			t.Errorf("%s does not count the wrong tries: %d %s", path, a.Code, a.Body)
+		}
+		if g.asked != 0 {
+			t.Errorf("%s reached the gate", path)
+		}
 	}
 }
 
@@ -103,7 +107,7 @@ func TestAddressProblems(t *testing.T) {
 		want := `{"error":"` + c.name + `"}`
 		s.send("POST", "/api/address", asked, session).want(t, c.status, want)
 		s.send("POST", "/api/address/again", `{}`, session).want(t, c.status, want)
-		s.send("DELETE", "/api/address", "", session).want(t, c.status, want)
+		s.send("POST", "/api/address/stop", yes, session).want(t, c.status, want)
 	}
 	s.send("GET", "/api/address", "", session).want(t, 503, `{"error":"gate_down"}`)
 }
@@ -121,7 +125,7 @@ func TestAddressIsOnlyForTheOwner(t *testing.T) {
 	}
 	family := s.send("POST", "/api/signin", `{"name":"Ana","password":"correct horse"}`).session(t)
 	for _, call := range []struct{ method, path, body string }{
-		{"GET", "/api/address", ""}, {"POST", "/api/address", asked}, {"POST", "/api/address/again", `{}`}, {"DELETE", "/api/address", ""},
+		{"GET", "/api/address", ""}, {"POST", "/api/address", asked}, {"POST", "/api/address/again", `{}`}, {"POST", "/api/address/stop", yes},
 	} {
 		s.send(call.method, call.path, call.body).want(t, 401, `{"error":"signin_needed"}`)
 		s.send(call.method, call.path, call.body, family).want(t, 403, `{"error":"not_owner"}`)

@@ -56,8 +56,8 @@ func handler(s *people.Store, l *people.Limiter, server *watch, files fs.FS) htt
 	calls.HandleFunc("POST /api/known/forget", a.owner(a.forget))
 	calls.HandleFunc("GET /api/address", a.owner(a.address))
 	calls.HandleFunc("POST /api/address", a.owner(a.setAddress))
-	calls.HandleFunc("DELETE /api/address", a.owner(a.stopAddress))
 	calls.HandleFunc("POST /api/address/again", a.owner(a.addressAgain))
+	calls.HandleFunc("POST /api/address/stop", a.owner(a.stopAddress))
 	calls.HandleFunc("GET /api/address/here", a.here)
 	calls.HandleFunc("/", a.unknown)
 
