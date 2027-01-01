@@ -28,9 +28,12 @@ type Config struct {
 	Recovery   string     `json:"recovery,omitempty"`
 }
 type Identity struct {
-	Number int    `json:"number"`
-	UUID   string `json:"uuid"`
-	Serial string `json:"serial"`
+	Number   int    `json:"number"`
+	UUID     string `json:"uuid"`
+	Serial   string `json:"serial"`
+	PartUUID string `json:"partUUID,omitempty"`
+	Start    uint64 `json:"start,omitempty"`
+	Sectors  uint64 `json:"sectors,omitempty"`
 }
 
 type Member struct {
@@ -59,6 +62,7 @@ type Plan struct {
 	Config    Config    `json:"-"`
 	proof     string
 	mirror    bool
+	triple    bool
 }
 
 var uuid = regexp.MustCompile("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")
@@ -70,6 +74,10 @@ func protected(info os.FileInfo, root string) bool {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	return ok && (st.Uid == 0 || root != "/" && int(st.Uid) == os.Geteuid()) && info.Mode().Perm()&0022 == 0
 }
+
+// Registration reads the root-owned disk configuration without touching
+// devices. Inventory and unlock must accept precisely the same file.
+func Registration(root string) (Config, error) { return readConfig(root) }
 
 func readConfig(root string) (Config, error) {
 	var cfg Config
@@ -108,6 +116,12 @@ func readConfig(root string) (Config, error) {
 	for _, m := range cfg.Members {
 		if m.Number < 1 || m.Number > 999 || !uuid.MatchString(m.UUID) || strings.TrimSpace(m.Serial) != m.Serial || m.Serial == "" || len(m.Serial) > 128 {
 			return cfg, ErrConfig
+		}
+		if m.PartUUID != "" || m.Start != 0 || m.Sectors != 0 {
+			if !uuid.MatchString(m.PartUUID) || m.Start == 0 || m.Sectors == 0 || m.Start > ^uint64(0)-m.Sectors || seen["part:"+m.PartUUID] {
+				return cfg, ErrConfig
+			}
+			seen["part:"+m.PartUUID] = true
 		}
 		for _, k := range []string{fmt.Sprint(m.Number), "uuid:" + m.UUID, "serial:" + m.Serial} {
 			if seen[k] {
@@ -148,6 +162,13 @@ func inspect(root string, cfg Config, boot look.Boot, volumes []look.Volume, sto
 	for _, want := range cfg.Members {
 		label := []rune(want.Serial)
 		m := Member{Number: want.Number, Label: string(label[max(0, len(label)-4):]), State: "missing"}
+		// A missing member and the proposed replacement can share their
+		// last four characters. Expand the label on both sides of the review.
+		ambiguous := func(serial string) bool { return serial != want.Serial && strings.HasSuffix(serial, m.Label) }
+		if slices.ContainsFunc(volumes, func(v look.Volume) bool { return ambiguous(v.Serial) }) ||
+			slices.ContainsFunc(cfg.Members, func(d Identity) bool { return ambiguous(d.Serial) }) {
+			m.Label = want.Serial
+		}
 		present := false
 		for _, v := range volumes {
 			if v.Mapper == m.mapper() && v.UUID != want.UUID {
@@ -159,7 +180,14 @@ func inspect(root string, cfg Config, boot look.Boot, volumes []look.Volume, sto
 				}
 				continue
 			}
-			if m.State != "missing" || v.Serial != want.Serial || v.System || v.Busy || !device.MatchString(v.Device) || v.Number == "" {
+			if want.PartUUID != "" {
+				if !look.RegisteredPartition(root, v, want.PartUUID, want.Start, want.Sectors) {
+					return Plan{}, ErrConfig
+				}
+			} else if v.System {
+				return Plan{}, ErrConfig
+			}
+			if m.State != "missing" || v.Serial != want.Serial || v.Busy || !device.MatchString(v.Device) || v.Number == "" {
 				return Plan{}, ErrConfig
 			}
 			m.Volume = v
@@ -199,6 +227,8 @@ func inspect(root string, cfg Config, boot look.Boot, volumes []look.Volume, sto
 		p.Mounted = true
 		p.ReadOnly = s.ReadOnly
 		p.mirror = slices.ContainsFunc(s.Layers, func(layer string) bool { return layer == "Btrfs raid1" || layer == "Btrfs raid1c3" }) && s.Spare >= 1 && s.Counted && s.Want == len(cfg.Members) && s.Have == s.Want && s.Work == "" && !s.Lost
+		p.triple = p.mirror && s.Spare >= 2 && len(cfg.Members) >= 3 && slices.Contains(s.Layers, "Btrfs raid1c3") && threeProfiles(root, cfg.Filesystem)
+
 	}
 	switch {
 	case p.Mounted && p.Missing == 0 && open == len(p.Members) && !p.ReadOnly:
@@ -210,9 +240,9 @@ func inspect(root string, cfg Config, boot look.Boot, volumes []look.Volume, sto
 	case open == len(p.Members):
 		p.State = "mount"
 	}
-	if p.Missing == 1 && len(p.Members) > 1 && open == 0 {
+	if p.Missing >= 1 && p.Missing <= 2 && len(p.Members) > p.Missing && open == 0 {
 		proof, _ := os.ReadFile(filepath.Join(root, "var/lib/knurlos-open/mirror"))
-		p.Degraded = string(proof) == p.proof
+		p.Degraded = p.Missing == 1 && string(proof) == p.proof || string(proof) == p.proof+":2"
 	}
 	p.Revision = digest([]any{cfg, boot.ID, selected, p.Mounted, p.ReadOnly, p.Degraded})
 	return p, nil

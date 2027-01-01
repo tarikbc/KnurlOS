@@ -768,3 +768,67 @@ func Volumes(ctx context.Context, root string) ([]Volume, []Storage, error) {
 	}
 	return all, stores, nil
 }
+
+const linuxPartType = "0fc63daf-8483-4772-8e79-3d69d8477de4"
+
+// Compare the independent partition facts cached at the udev event with
+// today's kernel boundaries, including every sibling on this disk.
+func DataPartition(p, b BlockFacts, all []BlockFacts) bool {
+	if p.Incomplete || p.ReadOnly || b.ReadOnly || p.Table != "gpt" || p.Format != "" || p.System || len(p.Mounts) > 0 || len(p.Holders) > 0 || b.PartType != linuxPartType || b.PartUUID == "" {
+		return false
+	}
+	for _, s := range all {
+		if s.Incomplete || s.Start == 0 || s.Size == 0 || s.Start >= p.Size || s.Size > p.Size-s.Start || s.PartScheme != "gpt" || s.PartDisk != p.Number || s.Partition <= 0 ||
+			s.PartNumber != strconv.Itoa(s.Partition) || s.PartOffset != fmt.Sprint(s.Start) || s.PartSize != fmt.Sprint(s.Size) {
+			return false
+		}
+		if s.Device != b.Device && (s.Partition == b.Partition || s.Start < b.Start+b.Size && b.Start < s.Start+s.Size) {
+			return false
+		}
+	}
+	return true
+}
+
+// RegisteredPartition permits only a proven data partition. Other callers
+// still observe System=true for the entire system disk.
+func RegisteredPartition(root string, v Volume, partUUID string, start, sectors uint64) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, blocks, err := Blocks(ctx, root)
+	if err != nil {
+		return false
+	}
+	var parent, part BlockFacts
+	var siblings []BlockFacts
+	for _, b := range blocks {
+		if b.Device == v.Device {
+			part = b
+		}
+		if b.Device != v.Device && (b.PartUUID == partUUID || b.UUID == v.UUID) {
+			return false
+		}
+	}
+	for _, b := range blocks {
+		if b.Device == part.Parent {
+			parent = b
+		}
+		if b.Parent == part.Parent {
+			siblings = append(siblings, b)
+		}
+		if b.Parent == "" && b.Device != part.Parent && b.Serial == v.Serial {
+			return false
+		}
+	}
+	if part.System || len(part.Mounts) != 0 || part.Parent == "" || part.Format != "crypto_LUKS" || parent.Serial != v.Serial || part.UUID != v.UUID || part.PartUUID != partUUID || part.Start != start || part.Size != sectors || part.Number != v.Number ||
+		!DataPartition(parent, part, siblings) {
+		return false
+	}
+	if v.Mapper == "" {
+		return len(part.Holders) == 0
+	}
+	if len(part.Holders) != 1 {
+		return false
+	}
+	holder := "sys/block/" + part.Holders[0]
+	return source(root).text(holder+"/dm/name") == v.Mapper && source(root).text(holder+"/dev") == v.MappedNumber
+}
