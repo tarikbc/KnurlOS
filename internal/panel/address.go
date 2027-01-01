@@ -17,7 +17,7 @@ import (
 type Address interface {
 	Status(ctx context.Context) (address.Status, error)
 	Set(ctx context.Context, s address.Setting) error
-	Again(ctx context.Context, take bool) error
+	Again(ctx context.Context, take string) error
 	Stop(ctx context.Context) (left []string, err error)
 }
 
@@ -114,11 +114,13 @@ func (a *api) samePerson(w http.ResponseWriter, r *http.Request, password string
 	return true
 }
 
-// addressAgain needs no password. It can only do again what the owner asked for
-// with the password, for the same name.
+// A retry needs no new password. Replacing existing records does.
 func (a *api) addressAgain(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Take bool }
+	var in struct{ Take, Password string }
 	if !read(w, r, &in) {
+		return
+	}
+	if in.Take != "" && !a.samePerson(w, r, in.Password) {
 		return
 	}
 	if err := a.watch.Address.Again(r.Context(), in.Take); err != nil {

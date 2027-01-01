@@ -55,11 +55,11 @@ export function lostScreen({server, age, why}, again) {
   const away = why.title == t('offline.title') // or only the panel does not answer
   const key = form(t('key.again'), [], async () => await again() ? null : {text: t('offline.still')})
   return h('div', {class: 'home', 'data-key': away},
-    h('div', {class: 'top'}, title(why.title, away ? null : 'bad', away ? t('offline.meaning') : why.lead, server && [' ', t('offline.last', {time: ago(age)})])),
+    h('div', {class: 'top'}, title(why.title, away ? null : 'bad', away ? t('offline.meaning') : why.lead, server && [' ', h('span', {class: 'last'}, t('offline.last', {time: ago(age)}))])),
     h('section', {class: 'object short'}, away && list(
       row({before: 'net', title: t('offline.away'), text: t('offline.away.text')}),
       row({before: 'home', title: t('offline.home'), text: t('offline.home.text')}),
       row({before: 'power', title: t('offline.power'), text: t('offline.power.text')})),
       key, h('p', {class: 'small gap'}, t('offline.self'))),
-    server?.facts.disks.values?.length > 0 && h('div', {class: 'side stale'}, section(t('offline.before'), plate(server), captions(server))))
+    (server?.facts.disks.values?.length > 0 || server?.findings.some(f => f.key == 'disk.gone')) && h('div', {class: 'side stale'}, section(t('offline.before'), plate(server), captions(server))))
 }

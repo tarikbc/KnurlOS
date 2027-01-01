@@ -123,7 +123,7 @@ func TestCreateOwner(t *testing.T) {
 	s, _ := newStore(t)
 	code := newCode(t, s)
 	p, err := s.CreateOwner(t.Context(), code, " João ", "correct horse")
-	if err != nil || p.Name != "João" || p.Role != Owner {
+	if err != nil || p.Name != "joão" || p.Role != Owner {
 		t.Fatalf("%+v, %v", p, err)
 	}
 	if got, err := s.SignIn(t.Context(), "joão", "correct horse"); err != nil || got != p {
@@ -341,5 +341,23 @@ func TestHangingUpCostsNoTry(t *testing.T) {
 	}
 	if err := s.CheckCode(t.Context(), code); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Setup creates a username. Existing sign-ins still accept an old full name.
+func TestNewUsername(t *testing.T) {
+	s, _ := newStore(t)
+	code := newCode(t, s)
+	for _, name := range []string{"Alex Smith", "Alex\tSmith", "Alex\u00a0Smith"} {
+		if _, err := s.CreateOwner(t.Context(), code, name, "correct horse"); err == nil {
+			t.Fatal("created a username with a space")
+		}
+	}
+	p, err := s.CreateOwner(t.Context(), code, " João.S_2 ", "correct horse")
+	if err != nil || p.Name != "joão.s_2" {
+		t.Fatal(p, err)
+	}
+	if same, err := s.SignIn(t.Context(), "JOÃO.S_2", "correct horse"); err != nil || same != p {
+		t.Fatal("case-sensitive username", err)
 	}
 }

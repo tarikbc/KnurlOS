@@ -69,6 +69,16 @@ func (w *watch) look(ctx context.Context) (look.Facts, error) {
 }
 
 func (w *watch) view(ctx context.Context) (v serverView, err error) {
+	// Neither reader needs the other. A stalled disk must not add the
+	// gate's timeout to the time the owner waits.
+	type reply struct {
+		status address.Status
+		err    error
+	}
+	gate := make(chan reply, 1)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() { s, err := w.addressNow(ctx); gate <- reply{s, err} }()
 	f, err := w.look(ctx)
 	if err != nil {
 		return v, err
@@ -86,7 +96,9 @@ func (w *watch) view(ctx context.Context) (v serverView, err error) {
 	name(&f, known)
 	v.Now, f.Now = f.Now, time.Time{}
 	v.Findings, v.Facts = judge.Judge(f, known, v.Now), f
-	if a, err := w.addressNow(ctx); err != nil {
+	result := <-gate
+	a := result.status
+	if result.err != nil {
 		v.Findings = judge.Join(v.Findings, judge.Unseen("address"))
 	} else {
 		v.Findings, v.Address = judge.Join(v.Findings, judge.Address(a, v.Now)), &a

@@ -94,9 +94,9 @@ func TestWeight(t *testing.T) {
 	}
 	phone := v.browser(t, 443)
 	phone.want("GET", "/", nil, 200, "KnurlOS")
-	phone.want("POST", "/api/setup", map[string]string{"code": find(t, setupCode, out), "name": "Ana", "password": password}, 201, "Ana")
-	phone.want("POST", "/api/signin", map[string]string{"name": "Ana", "password": password}, 200, "Ana")
-	phone.wantPerson("Ana")
+	phone.want("POST", "/api/setup", map[string]string{"code": find(t, setupCode, out), "name": "Ana", "password": password}, 201, "ana")
+	phone.want("POST", "/api/signin", map[string]string{"name": "Ana", "password": password}, 200, "ana")
+	phone.wantPerson("ana")
 	if _, write := disk(); write == 0 {
 		t.Fatal("the meter of the disk does not work: the new account wrote nothing")
 	}
@@ -123,7 +123,7 @@ func TestWeight(t *testing.T) {
 	if out, _ := v.Run("pgrep -af '^/usr/bin/knurlos helper'"); measure > 6*time.Minute && out != "" {
 		t.Errorf("the helper still runs, but nobody asked for %s:\n%s", measure, out)
 	}
-	phone.wantPerson("Ana") // all this time it was ready
+	phone.wantPerson("ana") // all this time it was ready
 }
 
 // TestWeightOpen measures the same while a page is open, on a server with a RAID
@@ -134,7 +134,7 @@ func TestWeightOpen(t *testing.T) {
 	v := home(t)
 	code := find(t, setupCode, v.must("sudo knurlos welcome"))
 	phone := v.browser(t, 443)
-	phone.want("POST", "/api/setup", map[string]string{"code": code, "name": "Ana", "password": password}, 201, "Ana")
+	phone.want("POST", "/api/setup", map[string]string{"code": code, "name": "Ana", "password": password}, 201, "ana")
 	ask := func(d time.Duration) (looks int) {
 		for end := time.Now().Add(d); time.Now().Before(end); looks++ {
 			next := time.Now().Add(10 * time.Second)

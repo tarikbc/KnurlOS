@@ -122,7 +122,7 @@ func (a answer) noSession(t *testing.T) {
 	}
 }
 
-const signedIn = `{"setup":false,"person":{"name":"João","role":"owner"}}`
+const signedIn = `{"setup":false,"person":{"name":"joão","role":"owner"}}`
 
 func wrong(code string) string {
 	if code[0] == 'A' {
@@ -145,7 +145,7 @@ func TestState(t *testing.T) {
 func TestStateTellsStrangersNothing(t *testing.T) {
 	t.Parallel()
 	s := newServer(t).withOwner()
-	if a := s.send("GET", "/api/state", ""); strings.Contains(a.Body.String(), "João") {
+	if a := s.send("GET", "/api/state", ""); strings.Contains(strings.ToLower(a.Body.String()), "joão") {
 		t.Fatalf("a stranger reads %s", a.Body)
 	}
 }
@@ -176,6 +176,7 @@ func TestSetup(t *testing.T) {
 	}
 	send(code, " ", "correct horse").want(t, 400, `{"error":"name_missing"}`)
 	send(code, strings.Repeat("a", 61), "correct horse").want(t, 400, `{"error":"name_long"}`)
+	send(code, "João Silva", "correct horse").want(t, 400, `{"error":"username_space"}`)
 	send(code, "João", "1234567").want(t, 400, `{"error":"password_short"}`)
 	send(code, "João", strings.Repeat("a", 1025)).want(t, 400, `{"error":"password_long"}`)
 	send(wrong(code), "João", "correct horse").want(t, 403, `{"error":"code_wrong","left":9}`).noSession(t)

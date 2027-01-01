@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -45,7 +46,7 @@ func Handler(a *Address) http.Handler {
 		send(w, nil, a.Set(r.Context(), s))
 	})
 	calls.HandleFunc("POST /address/again", func(w http.ResponseWriter, r *http.Request) {
-		send(w, nil, a.Again(r.Context(), r.URL.Query().Has("take")))
+		send(w, nil, a.Again(r.Context(), r.URL.Query().Get("take")))
 	})
 	calls.HandleFunc("DELETE /address", func(w http.ResponseWriter, r *http.Request) {
 		left, err := a.Stop(r.Context())
@@ -109,10 +110,10 @@ func (r *Remote) Set(ctx context.Context, s Setting) error {
 	return r.call(ctx, http.MethodPost, "/address", s, nil)
 }
 
-func (r *Remote) Again(ctx context.Context, take bool) error {
+func (r *Remote) Again(ctx context.Context, take string) error {
 	path := "/address/again"
-	if take {
-		path += "?take"
+	if take != "" {
+		path += "?take=" + url.QueryEscape(take)
 	}
 	return r.call(ctx, http.MethodPost, path, nil, nil)
 }

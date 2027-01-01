@@ -809,6 +809,7 @@ func TestAddress(t *testing.T) {
 		{"all is well", func(*address.Status) {}, ""},
 		{"no address", func(s *address.Status) { *s = address.Status{Private: true, Network: "Tailscale"} }, ""},
 		{"the owner makes it now", func(s *address.Status) { s.Step, s.Problem, s.Until = "proof", "proof_failed", time.Time{} }, ""},
+		{"the certificate file is missing", func(s *address.Status) { s.Until = time.Time{}; s.Problem = "acme_down" }, "address.missing warn"},
 		{"no new certificate, and time is left", func(s *address.Status) { s.Problem, s.Until = "no_internet", now.Add(10*day) }, ""},
 		{"no new certificate, and it is near", func(s *address.Status) { s.Problem, s.Until = "no_internet", now.Add(10*day-time.Second) },
 			"address.ends warn date=" + at(-10*day+time.Second) + " domain=nas.example.net why=no_internet"},

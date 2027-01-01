@@ -1,6 +1,7 @@
 // The frame around the server: the main switch, the screen for the place in the
 // address, and its tray. The address keeps the place, so a reload and the back
 // key work: #apps/immich, #server/jobs/backup.service, #home/disk/<id>.
+import {phone, deviceTray, offer} from './phone.js'
 import {working} from './address.js'
 import {appDetails, appsScreen} from './apps.js'
 import {diskDetails} from './disks.js'
@@ -20,6 +21,7 @@ let panel = null, open = null // what the screens can do, and the tray that is o
 /* ---------- The place ---------- */
 
 const details = {
+  you: (_, id) => deviceTray(panel, id),
   disk: (server, id) => diskDetails(server, id, panel), app: (server, id) => appDetails(server, id),
   machine: (server, id) => appDetails(server, id, true), job: jobDetails, service: serviceDetails,
 }
@@ -31,7 +33,7 @@ function where(address = location.hash.slice(1).split('/')) {
     [tab, a, b] = address.map(decodeURIComponent)
   } catch { /* somebody typed an address that is none */ }
   if (tab == 'apps') return {tab, tray: a && (b ? ['machine', b] : ['app', a])}
-  if (tab == 'server' && parts.includes(a)) return {tab, part: a, tray: b && {jobs: ['job', b], disks: ['disk', b]}[a]}
+  if (tab == 'server' && parts.includes(a)) return {tab, part: a, tray: b && {jobs: ['job', b], disks: ['disk', b], you: ['you', b]}[a]}
   if (tab == 'server') return {tab}
   return {tab: 'home', tray: b && Object.hasOwn(details, a) && [a, b]}
 }
@@ -75,7 +77,11 @@ function content(state, place) {
   const {server} = state, picked = place.tray?.[1]
   if (state.mode == 'lost') return ['lost', lostScreen(state, () => live.ask(true))]
   if (!server) return ['before', before(state)]
-  if (place.tab == 'home') return ['home', homeScreen(state, go)]
+  if (place.tab == 'home') {
+    const home = homeScreen(state, go)
+    if (state.mode == 'good' && !server.findings.length && panel.offer) home.firstElementChild.after(offer(panel))
+    return ['home', home]
+  }
   if (place.tab == 'server') return [wide.matches ? 'server' : `server ${place.part}`, serverScreen(server, go, wide.matches, place.part, panel)]
   return ['apps', h('div', {class: 'inner'}, !wide.matches && title(t('nav.apps')), appsScreen(server, go, wide.matches, picked, place.tray?.[0] == 'machine'))]
 }
@@ -84,6 +90,7 @@ function draw(way = '') {
   if (!panel) return
   const state = live.now(), place = where(), stale = ['wait', 'blind'].includes(state.mode)
   // This page may ask the safe address that the server had when the page came.
+  if (state.server) phone(panel, state.server.address, state.server.now)
   if (state.server) panel.allowed ??= panel.cameIn && state.server.address?.domain || ''
   if (place.part != 'address' && !panel.turn?.domain) panel.turn = null
   const [name, inside] = content(state, place), old = screen.firstElementChild, focus = document.activeElement, first = !frame.isConnected
@@ -131,7 +138,7 @@ function tick() {
 // signOut, and out for a session that ended.
 export function enter(person, does) {
   if (panel) return draw('backward')
-  panel = {...does, person, ask: live.ask, close, draw}
+  panel = {...does, person, go, ask: live.ask, close, draw}
   live.start({draw: () => draw(), tick, out: does.out})
   setTimeout(() => panel && !frame.isConnected && draw(), 300) // a fast answer comes first
 }
@@ -150,4 +157,12 @@ export function leave() {
   history.replaceState(null, '', location.pathname)
 }
 
+function checkNetwork() {
+  if (!panel?.tested) return
+  panel.tested = null
+  if (!document.hidden) draw()
+}
+addEventListener('online', checkNetwork)
+navigator.connection?.addEventListener('change', checkNetwork)
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkNetwork() })
 wide.addEventListener('change', () => draw())

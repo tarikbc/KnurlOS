@@ -74,11 +74,19 @@ func (j *job) company() *company { return newCompany(j.cfg.Company, j.Token) }
 // caller is between the library and the network. The library gives only text for
 // an error, and it reads a whole domain where we need one name.
 type caller struct {
-	way  http.RoundTripper
-	name string // only records with this name
+	way      http.RoundTripper
+	name     string // only records with this name
+	records  []recordInfo
+	created  string
+	expected string // provider ID for an update or deletion
 }
 
 func (c *caller) Do(r *http.Request) (*http.Response, error) {
+	// The library resolves names a second time before PATCH and DELETE.
+	// Never let that lookup redirect a write to another record.
+	if c.expected != "" && (r.Method == http.MethodDelete || r.Method == http.MethodPatch) && !strings.HasSuffix(r.URL.Path, "/"+c.expected) {
+		return nil, errors.New("the DNS record changed")
+	}
 	q := r.URL.Query()
 	switch {
 	case r.Method != http.MethodGet:
@@ -101,6 +109,23 @@ func (c *caller) Do(r *http.Request) (*http.Response, error) {
 	}
 	a.Body = io.NopCloser(bytes.NewReader(body))
 	if a.StatusCode < 400 {
+		// libdns drops Cloudflare IDs and proxy settings from the public record.
+		// Keep the provider identity alongside the typed records, in page order.
+		if strings.HasSuffix(r.URL.Path, "/dns_records") {
+			if r.Method == http.MethodGet && c.name != "" {
+				var page struct{ Result []recordInfo }
+				if err := json.Unmarshal(body, &page); err != nil {
+					return nil, err
+				}
+				c.records = append(c.records, page.Result...)
+			} else if r.Method == http.MethodPost {
+				var reply struct{ Result recordInfo }
+				if err := json.Unmarshal(body, &reply); err != nil {
+					return nil, err
+				}
+				c.created = reply.Result.ID
+			}
+		}
 		return a, nil
 	}
 	var said struct {
@@ -152,24 +177,39 @@ func (c *company) zoneOf(ctx context.Context, name string) (zone string, err err
 	return zone, nil
 }
 
+type recordInfo struct {
+	ID, Name, Type, Content string
+	Proxied                 bool
+	TTL                     int
+	Modified                string `json:"modified_on"`
+}
+
 // found is a record that says where a name leads.
 type found struct {
 	libdns.Record
-	to string
+	to   string
+	info recordInfo
 }
 
 // at gives the records that say where a name leads. Notes and mail do not count.
 func (c *company) at(ctx context.Context, zone, name string) (all []found, err error) {
-	c.calls.name = name
+	c.calls.name, c.calls.records = name, nil
 	defer func() { c.calls.name = "" }()
 	records, err := c.GetRecords(ctx, zone)
 	if err != nil {
 		return nil, err
 	}
-	for _, r := range records {
+	if len(records) != len(c.calls.records) {
+		return nil, errors.New("missing DNS record information")
+	}
+	for i, r := range records {
 		rr := r.RR()
 		if slices.Contains([]string{"A", "AAAA", "CNAME", "HTTPS"}, rr.Type) && rr.Name == libdns.RelativeName(name, zone) {
-			all = append(all, found{r, strings.TrimSuffix(rr.Data, ".")})
+			info := c.calls.records[i]
+			if info.ID == "" || !strings.EqualFold(strings.TrimSuffix(info.Name, "."), name) || info.Type != rr.Type {
+				return nil, errors.New("inconsistent DNS record information")
+			}
+			all = append(all, found{r, strings.TrimSuffix(rr.Data, "."), info})
 		}
 	}
 	return all, nil
@@ -177,30 +217,41 @@ func (c *company) at(ctx context.Context, zone, name string) (all []found, err e
 
 // write makes a name lead to one address. there is what the company has now, and
 // ours is what we wrote before.
-func (c *company) write(ctx context.Context, zone, name, to, ours string, there []found) error {
+func (c *company) write(ctx context.Context, zone, name, to, ours string, there []found) (string, error) {
 	record, err := libdns.RR{Name: libdns.RelativeName(name, zone), TTL: recordLife, Type: "A", Data: to}.Parse()
 	if err != nil {
-		return err
+		return "", err
 	}
-	if len(there) == 1 && there[0].RR().Type == "A" && there[0].to == to {
-		return nil
-	}
-	// A record of somebody else can have settings that do not fit.
-	if len(there) == 1 && there[0].RR().Type == "A" && there[0].to == ours {
-		// In one step, or a phone that asks between them keeps "there is no such name".
-		_, err := c.SetRecords(ctx, zone, []libdns.Record{record})
-		return err
+	if len(there) == 1 && there[0].info.Type == "A" && !there[0].info.Proxied {
+		old := there[0]
+		if old.to == to {
+			return old.info.ID, nil
+		}
+		if old.to == ours {
+			c.calls.expected = old.info.ID
+			defer func() { c.calls.expected = "" }()
+			_, err := c.SetRecords(ctx, zone, []libdns.Record{record})
+			return old.info.ID, err
+		}
 	}
 	for _, r := range there {
 		if err := c.remove(ctx, zone, r); err != nil {
-			return err
+			return "", err
 		}
 	}
-	_, err = c.AppendRecords(ctx, zone, []libdns.Record{record})
-	return err
+	c.calls.created = ""
+	if _, err = c.AppendRecords(ctx, zone, []libdns.Record{record}); err != nil {
+		return "", err
+	}
+	if c.calls.created == "" {
+		return "", errors.New("the company returned no record ID")
+	}
+	return c.calls.created, nil
 }
 
 func (c *company) remove(ctx context.Context, zone string, r found) error {
+	c.calls.expected = r.info.ID
+	defer func() { c.calls.expected = "" }()
 	_, err := c.DeleteRecords(ctx, zone, []libdns.Record{r.Record})
 	return err
 }

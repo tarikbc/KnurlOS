@@ -206,7 +206,24 @@ func (j *job) fetch(ctx context.Context, c *acme.Client, order *acme.Order, name
 	if err != nil {
 		return err
 	}
-	chain, _, err := c.CreateCertFromOrder(ctx, order, request, true)
+	chain, certificateURL, err := c.CreateCertFromOrder(ctx, order, request, true)
+	// The order succeeded if we have a certificate URL. A replica can still
+	// return 404 for that URL. Keep the key and retry only the download.
+	for attempt := 0; certificateURL != "" && err != nil; attempt++ {
+		response, ok := errors.AsType[*acme.Error](err)
+		if !ok || response.StatusCode != http.StatusNotFound {
+			break
+		}
+		if attempt == 3 {
+			return &problem{name: "acme_down", err: err}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(j.cfg.Ask << attempt):
+		}
+		chain, err = c.FetchCert(ctx, certificateURL, true)
+	}
 	if err != nil {
 		return refused(err)
 	}

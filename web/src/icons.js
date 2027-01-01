@@ -1,5 +1,8 @@
 // The icon family: a 22 px grid, one line weight, round ends as a slot, and one solid dot: the screw.
 export default {
+  phone: '<rect x="6" y="2.6" width="10" height="16.8" rx="2.2"/><circle class="s" cx="11" cy="16.2" r="1.1"/>',
+  plus: '<path d="M11 4.5v13M4.5 11h13"/>',
+  mac: '<path d="M4.6 14.2V5.9a1.4 1.4 0 0 1 1.4-1.4h10a1.4 1.4 0 0 1 1.4 1.4v8.3"/><path d="M2.4 17.3h17.2"/><circle class="s" cx="11" cy="9.3" r="1.6"/>',
   home: '<path d="M3.5 9.9 11 4l7.5 5.9v7a1.6 1.6 0 0 1-1.6 1.6H5.1a1.6 1.6 0 0 1-1.6-1.6z"/><path d="M7.4 13.6h7.2"/><circle class="s" cx="9.3" cy="13.6" r="1.9"/>',
   apps: '<rect x="3.3" y="3.3" width="6.2" height="6.2" rx="1.7"/><rect x="12.5" y="3.3" width="6.2" height="6.2" rx="1.7"/><rect x="3.3" y="12.5" width="6.2" height="6.2" rx="1.7"/><circle class="s" cx="15.6" cy="15.6" r="2.6"/>',
   server: '<rect x="3" y="3.8" width="16" height="14.4" rx="1.7"/><path d="M6.4 8.5h9.2M6.4 13.5h9.2"/><circle class="s" cx="13.2" cy="8.5" r="1.9"/><circle class="s" cx="8.8" cy="13.5" r="1.9"/>',

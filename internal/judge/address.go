@@ -27,6 +27,7 @@ func Address(s address.Status, now time.Time) []Finding {
 	}
 	switch left := s.Until.Sub(now); {
 	case s.Until.IsZero():
+		c.add("address.missing", warn, "", nil)
 	case left <= 0:
 		c.add("address.ended", warn, "", nil, append(why(s.Problem), "date", moment(s.Until))...)
 	case left < endsSoon && s.Problem != "":

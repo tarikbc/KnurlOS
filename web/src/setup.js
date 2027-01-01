@@ -20,9 +20,15 @@ export function codeScreen(panel, way, bad) {
 
 export function youScreen(panel, way) {
   const name = field('name', t('setup.you.name'), {value: panel.name, autocomplete: 'username', maxLength: 200})
-  name.oninput = event => { panel.name = event.target.value }
+  const input = name.querySelector('input')
+  const hint = note(t('setup.you.hint'))
+  hint.id = 'username-hint'
+  input.setAttribute('aria-describedby', hint.id)
+  name.oninput = () => { panel.name = input.value }
+  input.onblur = () => { input.value = panel.name = input.value.trim().toLowerCase() }
   const send = async ({name, password}) => {
     if (!name) return {field: 'name', text: t('setup.you.noname')}
+    if (/\s/u.test(name)) return {field: 'name', text: t('setup.you.space')}
     if ([...password].length < 8) return {field: 'password', text: t('setup.you.short')}
     const answer = await call('/api/setup', {code: panel.code, name, password})
     if (answer.ok) return panel.enter(answer.data)
@@ -31,7 +37,7 @@ export function youScreen(panel, way) {
     if (bad.field != 'code') return bad
     panel.back(bad)
   }
-  const body = form(t('setup.you.key'), [name, passwordField('password', t('setup.you.password'), 'new-password')], send,
+  const body = form(t('setup.you.key'), [name, hint, passwordField('password', t('setup.you.password'), 'new-password')], send,
     [back(() => panel.back())])
   show({top: steps(2, 2), title: t('setup.you.title'), lead: t('setup.you.lead'), body}, way)
 }

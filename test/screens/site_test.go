@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
+	"github.com/tarikbc/KnurlOS/internal/address"
 	"github.com/tarikbc/KnurlOS/internal/gate"
 	"github.com/tarikbc/KnurlOS/internal/helper"
 	"github.com/tarikbc/KnurlOS/internal/look"
@@ -63,15 +65,17 @@ type site struct {
 	url      string
 	stopGate func()
 
-	socket string
-	limit  *people.Limiter
-	later  atomic.Int64 // seconds that the clock of the limiter is ahead
-	setups atomic.Int64 // requests for a new owner
-	looks  atomic.Int64 // questions about the server
-	server *http.Server
-	facts  atomic.Pointer[look.Facts]
-	lines  sync.Map     // the last lines, by "app:" or "job:" and the ID
-	slow   atomic.Int64 // milliseconds that the helper needs
+	socket  string
+	limit   *people.Limiter
+	later   atomic.Int64 // seconds that the clock of the limiter is ahead
+	updated atomic.Bool
+	hang    atomic.Bool
+	setups  atomic.Int64 // requests for a new owner
+	looks   atomic.Int64 // questions about the server
+	server  *http.Server
+	facts   atomic.Pointer[look.Facts]
+	lines   sync.Map     // the last lines, by "app:" or "job:" and the ID
+	slow    atomic.Int64 // milliseconds that the helper needs
 
 	address *safeAddress
 }
@@ -94,32 +98,59 @@ func newSite(t *testing.T) *site {
 	s.store.Now = func() time.Time { return clock }
 	s.startPanel()
 
-	l, err := net.Listen("tcp", ":0")
-	if err != nil {
-		t.Fatal(err)
+	// Another parallel test can get the same port between Close and Run.
+	// Wait for this gate's own socket, not a TCP answer from the other test.
+	for range 5 {
+		l, err := net.Listen("tcp", ":0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := l.Addr().(*net.TCPAddr).Port
+		l.Close()
+		err = s.startGate(dir, port)
+		if errors.Is(err, syscall.EADDRINUSE) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.url = fmt.Sprintf("https://localhost:%d/", port)
+		return s
 	}
-	port := l.Addr().(*net.TCPAddr).Port
-	l.Close()
-	s.url = fmt.Sprintf("https://localhost:%d/", port)
+	t.Fatal("could not reserve a test port")
+	return nil
+}
+
+func (s *site) startGate(dir string, port int) error {
 	ctx, stop := context.WithCancel(context.Background())
 	ended := make(chan error, 1)
-	go func() { ended <- gate.Run(ctx, gate.Config{StateDir: dir, PanelSocket: s.socket, Port: port}) }()
-	s.stopGate = sync.OnceFunc(func() {
-		stop()
-		if err := <-ended; err != nil {
-			t.Error("the gate:", err)
-		}
-	})
-	t.Cleanup(s.stopGate)
+	go func() {
+		ended <- gate.Run(ctx, gate.Config{StateDir: dir, RunDir: dir, PanelSocket: s.socket, Port: port})
+	}()
 	for range 200 {
-		if c, err := net.Dial("tcp", fmt.Sprintf("localhost:%d", port)); err == nil {
-			c.Close()
-			return s
+		select {
+		case err := <-ended:
+			stop()
+			if err == nil {
+				return errors.New("gate stopped during startup")
+			}
+			return err
+		case <-time.After(10 * time.Millisecond):
 		}
-		time.Sleep(10 * time.Millisecond)
+		if _, err := os.Stat(filepath.Join(dir, address.SocketName)); err == nil {
+			s.stopGate = sync.OnceFunc(func() {
+				stop()
+				if err := <-ended; err != nil {
+					s.t.Error("the gate:", err)
+				}
+			})
+			s.t.Cleanup(s.stopGate)
+			return nil
+		}
 	}
-	t.Fatal("the gate does not start")
-	return nil
+	stop()
+	<-ended
+	return errors.New("the gate does not start")
 }
 
 func (s *site) startPanel() {
@@ -129,6 +160,15 @@ func (s *site) startPanel() {
 	}
 	h := panel.Handler(s.store, s.limit, panel.Source{Look: s.look, Log: s.log, Address: s.address}, web.Files())
 	s.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.hang.Load() {
+			<-r.Context().Done()
+			return
+		}
+		if r.URL.Path == "/" && s.updated.Load() {
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, "<p>New version</p>")
+			return
+		}
 		if r.URL.Path == "/api/setup" {
 			s.setups.Add(1)
 		}

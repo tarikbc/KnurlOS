@@ -47,6 +47,7 @@ const problems = {
   no_network: {text: t('address.reach.gone')},
   signin_wrong: {field: 'password', text: t('signin.wrong')},
   code_dead: {field: 'code', text: t('setup.code.dead')},
+  username_space: {field: 'name', text: t('setup.you.space')},
   name_missing: {field: 'name', text: t('setup.you.noname')},
   name_long: {field: 'name', text: t('error.name_long')},
   password_short: {field: 'password', text: t('setup.you.short')},

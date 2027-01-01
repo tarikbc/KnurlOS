@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tarikbc/KnurlOS/internal/address"
+	"github.com/tarikbc/KnurlOS/internal/look"
 )
 
 // gate keeps the address, as the real gate does it.
@@ -33,9 +34,9 @@ func (g *gate) Set(_ context.Context, s address.Setting) error {
 	return g.err
 }
 
-func (g *gate) Again(_ context.Context, take bool) error {
+func (g *gate) Again(_ context.Context, take string) error {
 	g.asked++
-	g.again = append(g.again, take)
+	g.again = append(g.again, take == "approved")
 	return g.err
 }
 
@@ -67,7 +68,8 @@ func TestAddress(t *testing.T) {
 		t.Errorf("%+v", g.set)
 	}
 	s.send("POST", "/api/address/again", `{}`, session).want(t, 204, "")
-	s.send("POST", "/api/address/again", `{"take":true}`, session).want(t, 204, "")
+	s.send("POST", "/api/address/again", `{"take":"approved"}`, session).want(t, 403, `{"error":"signin_wrong"}`)
+	s.send("POST", "/api/address/again", `{"take":"approved","password":"correct horse"}`, session).want(t, 204, "")
 	if len(g.again) != 2 || g.again[0] || !g.again[1] {
 		t.Errorf("%v", g.again)
 	}
@@ -241,5 +243,32 @@ func TestTokenIsNotInTheLog(t *testing.T) {
 		if strings.Contains(log.String(), secret) {
 			t.Errorf("%q is in the log", secret)
 		}
+	}
+}
+
+type waitingGate struct {
+	*gate
+	started chan struct{}
+}
+
+func (g *waitingGate) Status(ctx context.Context) (address.Status, error) {
+	close(g.started)
+	return address.Status{}, nil
+}
+
+func TestGateAndDisksStartTogether(t *testing.T) {
+	started := make(chan struct{})
+	src := Source{Address: &waitingGate{&gate{}, started}, Look: func(ctx context.Context) (look.Facts, error) {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Error("the gate had to wait for the disks")
+		}
+		return goodFacts(time.Now()), nil
+	}}
+	s := newServerWith(t, src).withOwner()
+	session := s.send("POST", "/api/signin", `{"name":"João","password":"correct horse"}`).session(t)
+	if a := s.send("GET", "/api/server", "", session); a.Code != 200 {
+		t.Fatal(a.Code)
 	}
 }

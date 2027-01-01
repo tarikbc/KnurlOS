@@ -207,7 +207,7 @@ func TestLook(t *testing.T) {
 		}
 		phone := v.browser(t, 443)
 		phone.want("GET", "/api/server", nil, 401, "signin_needed")
-		phone.want("POST", "/api/setup", map[string]string{"code": find(t, setupCode, out), "name": "Ana", "password": password}, 201, "Ana")
+		phone.want("POST", "/api/setup", map[string]string{"code": find(t, setupCode, out), "name": "Ana", "password": password}, 201, "ana")
 		phone.want("GET", "/api/server", nil, 200, `"key":"job.failed"`)
 		phone.want("GET", "/api/log?job=bad.service", nil, 200, `"Fatal: no key"`)
 		if out, err := v.Run("knurlos status"); err == nil || !strings.Contains(out, "sudo knurlos status") {

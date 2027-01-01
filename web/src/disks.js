@@ -68,6 +68,8 @@ function state(server, disk) {
   const health = healthOf(server, disk), worst = about(server, 'disk', disk.id)[0]?.light
   if (health.missing != null) return [worst ?? '', health.missing]
   if (health.asleep) return [worst ?? (moment(health.read) ? 'ok' : ''), t('disk.sleeps')]
+  if (!health.temp && health.failing) return ['bad', t('disk.fails')]
+  if (!health.temp && health.bad) return ['warn', t('disk.bad', {n: health.bad})]
   return [worst ?? 'ok', health.temp ? t('disk.temp', {n: health.temp}) : t('disk.good')]
 }
 

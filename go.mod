@@ -7,6 +7,7 @@ require (
 	github.com/libdns/libdns v1.1.1
 	golang.org/x/crypto v0.62.0
 	modernc.org/sqlite v1.64.0
+	rsc.io/qr v0.2.0
 )
 
 require (

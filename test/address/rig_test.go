@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -254,13 +256,23 @@ func (c *company) ServeDNS(w dns.ResponseWriter, q *dns.Msg) {
 // startDNS gives the address of the DNS server.
 func (c *company) startDNS(t *testing.T) string {
 	t.Helper()
-	p, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	l, err := net.Listen("tcp", p.LocalAddr().String())
-	if err != nil {
-		t.Fatal(err)
+	// A free UDP port may already have a TCP listener. DNS needs both.
+	var p net.PacketConn
+	var l net.Listener
+	for attempt := 0; ; attempt++ {
+		var err error
+		p, err = net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, err = net.Listen("tcp", p.LocalAddr().String())
+		if err == nil {
+			break
+		}
+		p.Close()
+		if !errors.Is(err, syscall.EADDRINUSE) || attempt >= 4 {
+			t.Fatal(err)
+		}
 	}
 	for _, s := range []*dns.Server{{PacketConn: p, Handler: c}, {Listener: l, Handler: c}} {
 		go s.ActivateAndServe()

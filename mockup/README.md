@@ -14,6 +14,14 @@ It is not part of KnurlOS. It changes what you see:
 
 You can also put these in the address: `?state=locked&disks=4&view=phone&theme=dark`. The situations are `normal`, `locked`, `disk`, `offline`, `setup` and `signin`. A screen is `tab=files`, `apps`, `hermes` or `server`, and `sub=disks`, `network` or `people` for the pages inside Server.
 
+## Try the phone screens
+
+I use sample data for these steps. The mockup never requests a real token or a passkey.
+
+- Select **Sign in** and try **Sign in with this device**.
+- In **Server → Network**, select **nas.example.net**. Continue to the Cloudflare example and the phone instructions.
+- In **Server → People → Alex**, open **Passkeys**. Remove the example iPhone and add it again.
+
 ## Change it
 
 Plain JavaScript and CSS in [`src/`](src), no framework. You need only Python 3:

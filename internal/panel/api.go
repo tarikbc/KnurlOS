@@ -33,7 +33,8 @@ type api struct {
 
 	// mark is new after each start. With it the browser knows that the new address
 	// leads to this server and not to another one.
-	mark string
+	mark    string
+	pending challenges
 }
 
 // Handler answers the requests that come from the gate. It trusts the address
@@ -43,8 +44,9 @@ func Handler(s *people.Store, l *people.Limiter, source Source, files fs.FS) htt
 }
 
 func handler(s *people.Store, l *people.Limiter, server *watch, files fs.FS) http.Handler {
-	a := &api{s, l, people.NewLimiter(), server, rand.Text()}
+	a := &api{store: s, limit: l, codes: people.NewLimiter(), watch: server, mark: rand.Text()}
 	calls := http.NewServeMux()
+	a.deviceRoutes(calls)
 	calls.HandleFunc("GET /api/state", a.state)
 	calls.HandleFunc("POST /api/setup/check", a.setupCheck)
 	calls.HandleFunc("POST /api/setup", a.setup)
@@ -102,6 +104,7 @@ var failures = []struct {
 	status int
 	name   string
 }{
+	{people.ErrUsernameSpace, http.StatusBadRequest, "username_space"},
 	{people.ErrNameMissing, http.StatusBadRequest, "name_missing"},
 	{people.ErrNameLong, http.StatusBadRequest, "name_long"},
 	{people.ErrPasswordShort, http.StatusBadRequest, "password_short"},

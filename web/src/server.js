@@ -1,4 +1,5 @@
 // Server: the disks, the jobs, the safe address, and you.
+import {account} from './phone.js'
 import {addressBack, addressLine, addressScreen} from './address.js'
 import {copies, dataStorages, disksScreen, healthy} from './disks.js'
 import {blind, faults, headline} from './findings.js'
@@ -35,10 +36,11 @@ function line(server, part, person) {
   return {text: !blind(server, 'disks') && dataStorages(server).map(s => copies(server, s))[0], ...proven}
 }
 
-function youScreen({person, signOut}) {
+function youScreen(panel) {
+  const {person, signOut} = panel
   const out = form(t('in.signout'), [], signOut)
   out.querySelector('.key').classList.add('second')
-  return [h('p', {class: 'lead who'}, h('b', {}, person.name), ', ', t(`role.${person.role}`)), h('div', {class: 'short'}, out)]
+  return [h('p', {class: 'lead who'}, h('b', {}, person.name), ', ', t(`role.${person.role}`)), account(panel), h('div', {class: 'short'}, out)]
 }
 
 export function serverScreen(server, open, wide, part, panel) {

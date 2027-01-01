@@ -5,9 +5,11 @@ package address
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -48,9 +50,11 @@ type Status struct {
 	Problem string `json:"problem,omitempty"`
 	// Lost is why the finished address does not lead here now: "network" if the
 	// private network is off, or one of the problems.
-	Lost   string `json:"lost,omitempty"`
-	To     string `json:"to,omitempty"`     // where a name leads that is taken
-	Detail string `json:"detail,omitempty"` // what the other company said
+	Lost      string   `json:"lost,omitempty"`
+	To        string   `json:"to,omitempty"`     // where a name leads that is taken
+	Detail    string   `json:"detail,omitempty"` // what the other company said
+	Conflicts []string `json:"conflicts,omitempty"`
+	Revision  string   `json:"revision,omitempty"`
 
 	Until time.Time `json:"until,omitzero"` // the end of the certificate
 	Next  time.Time `json:"next,omitzero"`  // the next try
@@ -100,12 +104,13 @@ type Address struct {
 // memory is the file setting.json.
 type memory struct {
 	Setting
-	State Status            `json:"state"`
-	Zone  string            `json:"zone,omitempty"`  // the domain at the company
-	Wrote map[string]string `json:"wrote,omitempty"` // our records: name and address
-	Proof []string          `json:"proof,omitempty"` // proof records that can still be there
-	Take  bool              `json:"take,omitempty"`  // the owner said yes: replace what is there
-	Tries int               `json:"tries,omitempty"` // that failed, one after the other
+	State     Status            `json:"state"`
+	Zone      string            `json:"zone,omitempty"`  // the domain at the company
+	Wrote     map[string]string `json:"wrote,omitempty"` // our records: name and address
+	Proof     []string          `json:"proof,omitempty"` // proof records that can still be there
+	RecordIDs map[string]string `json:"recordIDs,omitempty"`
+	approval  string            // one attempt, never persisted
+	Tries     int               `json:"tries,omitempty"` // that failed, one after the other
 }
 
 var (
@@ -198,7 +203,7 @@ func (a *Address) Set(ctx context.Context, s Setting) error {
 	a.mu.Unlock()
 	m := memory{Setting: s, State: Status{Step: "token"}}
 	if old.Domain == s.Domain {
-		m.Wrote, m.Proof = old.Wrote, old.Proof
+		m.Wrote, m.Proof, m.RecordIDs = old.Wrote, old.Proof, old.RecordIDs
 	}
 	a.begin(m)
 	err := a.save()
@@ -227,15 +232,19 @@ func (a *Address) begin(m memory) {
 	}
 }
 
-// Again tries now. With take, a record that is not ours is replaced.
-func (a *Address) Again(_ context.Context, take bool) error {
+// Again tries now. Approval applies only to the exact records the owner saw.
+func (a *Address) Again(_ context.Context, take string) error {
 	a.mu.Lock()
 	m := a.memory
 	a.mu.Unlock()
 	if m.Domain == "" {
 		return ErrNone
 	}
-	m.Take = take
+	if take != "" && take != m.State.Revision {
+		return ErrDomain
+	}
+	m.approval = take
+	m.State.Revision, m.State.Conflicts = "", nil
 	m.State.Problem, m.State.Next, m.State.To, m.State.Detail = "", time.Time{}, "", ""
 	a.begin(m)
 	return a.save()
@@ -322,8 +331,10 @@ func (j *job) keep() error {
 		j.mu.Unlock()
 		return context.Canceled
 	}
-	j.memory.Wrote = maps.Clone(j.memory.Wrote)
 	j.Address.memory = j.memory
+	j.Address.memory.Wrote = maps.Clone(j.memory.Wrote)
+	j.Address.memory.RecordIDs = maps.Clone(j.memory.RecordIDs)
+	j.Address.memory.approval = ""
 	j.mu.Unlock()
 	return j.save()
 }
@@ -405,7 +416,7 @@ func (j *job) setUp(ctx context.Context) error {
 	if err := j.point(ctx, c); err != nil {
 		return err
 	}
-	j.Take = false
+	j.approval = ""
 	if err := j.step("seen"); err != nil {
 		return err
 	}
@@ -488,11 +499,11 @@ func (j *job) stay(ctx context.Context) {
 				slog.Warn("the safe address does not lead here", "problem", p.name, "error", err)
 			}
 		} else {
-			j.follow.tries, j.State.To, j.Take = 0, "", false
+			j.follow.tries, j.State.To = 0, ""
 			old.Lost = "changed" // so that it is saved
 		}
 	}
-	if j.State.Lost = lost; lost != old.Lost || j.State.Network != old.Network {
+	if j.State.Lost = lost; lost != old.Lost || j.State.Network != old.Network || j.State.Revision != old.Revision {
 		if err := j.keep(); err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("the state of the safe address is not saved", "error", err)
 		}
@@ -535,31 +546,66 @@ func (j *job) point(ctx context.Context, c *company) error {
 		return &problem{name: "no_internet", err: errors.New("the server has no address")}
 	}
 	there := map[string][]found{}
-	for _, name := range slices.Sorted(maps.Keys(want)) {
+	names := slices.Sorted(maps.Keys(want))
+	var conflicts []string
+	var versions []recordInfo
+	first := ""
+	for _, name := range names {
 		records, err := c.at(ctx, j.Zone, name)
 		if err != nil {
 			return err
 		}
+		slices.SortFunc(records, func(a, b found) int { return strings.Compare(a.info.ID, b.info.ID) })
 		there[name] = records
 		for _, r := range records {
-			if !j.Take && r.to != want[name] && r.to != j.Wrote[name] {
-				return &problem{name: "name_taken", to: r.to, owner: true}
+			if j.owns(name, r) {
+				continue
 			}
+			if first == "" {
+				first = r.to
+			}
+			conflicts = append(conflicts, name+" "+r.info.Type+" "+r.to)
+			versions = append(versions, r.info)
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(want)) {
-		if err := c.write(ctx, j.Zone, name, want[name], j.Wrote[name], there[name]); err != nil {
+	// No mutation until both names match the exact approval, including any
+	// replacement with the same IP. A retry checks everything again.
+	j.State.Revision, j.State.Conflicts = "", nil
+	if len(versions) > 0 {
+		snapshot, err := json.Marshal([]any{j.Zone, want, versions})
+		if err != nil {
 			return err
 		}
-		if j.Wrote == nil {
-			j.Wrote = map[string]string{}
+		revision := fmt.Sprintf("%x", sha256.Sum256(snapshot))
+		if j.approval != revision {
+			j.State.Revision, j.State.Conflicts = revision, conflicts
+			return &problem{name: "name_taken", to: first, owner: true}
 		}
-		j.Wrote[name] = want[name]
+	}
+	j.approval = ""
+	j.Wrote = maps.Clone(j.Wrote)
+	j.RecordIDs = maps.Clone(j.RecordIDs)
+	if j.Wrote == nil {
+		j.Wrote = map[string]string{}
+	}
+	if j.RecordIDs == nil {
+		j.RecordIDs = map[string]string{}
+	}
+	for _, name := range names {
+		id, err := c.write(ctx, j.Zone, name, want[name], j.Wrote[name], there[name])
+		if err != nil {
+			return err
+		}
+		j.Wrote[name], j.RecordIDs[name] = want[name], id
 		if err := j.keep(); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (m *memory) owns(name string, r found) bool {
+	return r.info.Type == "A" && !r.info.Proxied && r.to == m.Wrote[name] && r.info.ID != "" && r.info.ID == m.RecordIDs[name]
 }
 
 // leave deletes our records, and gives the names where this did not work.
@@ -573,7 +619,7 @@ func (a *Address) leave(ctx context.Context, m memory) (left []string) {
 	for _, name := range slices.Sorted(maps.Keys(m.Wrote)) {
 		records, err := c.at(ctx, m.Zone, name)
 		for _, r := range records {
-			if err == nil && r.to == m.Wrote[name] {
+			if err == nil && m.owns(name, r) {
 				err = c.remove(ctx, m.Zone, r)
 			}
 		}
