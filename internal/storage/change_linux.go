@@ -449,7 +449,7 @@ func Change(ctx context.Context, p Plan, pass []byte) (Receipt, error) {
 		if e != nil {
 			return Receipt{}, e
 		}
-		if tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options=noatime,nodev,nosuid", candidate, unlock.MountPoint) != nil {
+		if tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options="+unlock.MountOptions(cfg, false), candidate, unlock.MountPoint) != nil {
 			return Receipt{}, errors.New("remount_failed")
 		}
 		first = ""
@@ -549,7 +549,7 @@ func retireMapping(ctx context.Context, old unlock.Identity, cfg unlock.Config, 
 			if e != nil {
 				return e
 			}
-			if tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options=noatime,nodev,nosuid", candidate, unlock.MountPoint) != nil {
+			if tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options="+unlock.MountOptions(cfg, false), candidate, unlock.MountPoint) != nil {
 				return errors.New("remount_failed")
 			}
 		}

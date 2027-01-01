@@ -22,6 +22,7 @@ const MountPoint = "/srv/knurl"
 const Target = "knurlos-data.target"
 
 type Config struct {
+	SyncWrites bool       `json:"syncWrites,omitempty"`
 	Filesystem string     `json:"filesystem"`
 	Members    []Identity `json:"members"`
 	Units      []string   `json:"units"`

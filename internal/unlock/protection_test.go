@@ -27,3 +27,21 @@ func TestTwoMissingRequireThreeVerifiedCopies(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedSyncPolicy(t *testing.T) {
+	// A read-only emergency mount must not replay the tree log. Managed
+	// volumes therefore commit fsync'ed files into the main tree.
+	for _, tc := range []struct {
+		cfg  Config
+		ro   bool
+		want string
+	}{
+		{Config{}, false, "noatime,nodev,nosuid"},
+		{Config{SyncWrites: true}, false, "noatime,nodev,nosuid,notreelog"},
+		{Config{SyncWrites: true}, true, "noatime,nodev,nosuid,ro,degraded,nologreplay"},
+	} {
+		if got := MountOptions(tc.cfg, tc.ro); got != tc.want {
+			t.Fatal(got)
+		}
+	}
+}

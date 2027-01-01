@@ -286,6 +286,7 @@ func createPlatform(ctx context.Context, p Plan, pass, paper []byte, layout Layo
 	}
 	var cfg unlock.Config
 	cfg.Recovery = "groups"
+	cfg.SyncWrites = true
 	mounted := false
 	defer func() {
 		if !mounted {
@@ -338,7 +339,7 @@ func createPlatform(ctx context.Context, p Plan, pass, paper []byte, layout Layo
 	if e != nil {
 		return e
 	}
-	if err := tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options=noatime,nodev,nosuid", candidate, unlock.MountPoint); err != nil {
+	if err := tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options="+unlock.MountOptions(cfg, false), candidate, unlock.MountPoint); err != nil {
 		return errors.New("mount_failed")
 	}
 	mounted = true

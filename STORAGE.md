@@ -99,6 +99,12 @@ With a keyboard, I press End and then Enter on the slider.
 With **Confirm without dragging**, I select the consent box and then the final button.
 
 KnurlOS uses LUKS2 on each member and one Btrfs file system at `/srv/knurl`.
+For a new layout, KnurlOS sets `syncWrites` in the registration.
+This selects the [Btrfs `notreelog` mount option](https://btrfs.readthedocs.io/en/latest/btrfs-man5.html).
+The file system commits synchronized writes to the main tree.
+Read-only recovery can then show these writes without replaying the tree log on the surviving disk.
+Applications that call `fsync` frequently can take longer.
+An older registration keeps its existing behavior. I check a separate backup before depending on read-only recovery.
 It checks the keys and the data, metadata and system profiles.
 I wait for **Operation complete** before I rely on the new layout.
 

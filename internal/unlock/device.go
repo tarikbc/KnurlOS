@@ -165,11 +165,7 @@ func mount(ctx context.Context, p Plan, ro bool) string {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "mount_failed"
 	}
-	opts := "noatime,nodev,nosuid"
-
-	if ro {
-		opts += ",ro,degraded,nologreplay"
-	}
+	opts := MountOptions(p.Config, ro)
 	command := exec.CommandContext(ctx, "systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options="+opts, first, MountPoint)
 	if ro {
 		// A Btrfs device with a missing peer never satisfies the normal
@@ -214,4 +210,19 @@ func startTarget(ctx context.Context, current Plan) string {
 		}
 	}
 	return ""
+}
+
+// MountOptions keeps the read-only recovery contract after an abrupt stop.
+// A new managed set uses full transactions for fsync so the most recent
+// durable files are visible without modifying the survivor during replay.
+// Leave the write policy of existing registrations unchanged.
+func MountOptions(cfg Config, ro bool) string {
+	const base = "noatime,nodev,nosuid"
+	if ro {
+		return base + ",ro,degraded,nologreplay"
+	}
+	if cfg.SyncWrites {
+		return base + ",notreelog"
+	}
+	return base
 }

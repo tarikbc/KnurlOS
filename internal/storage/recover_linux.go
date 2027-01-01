@@ -45,7 +45,7 @@ func SaveSettings(ctx context.Context, p Plan) error {
 		}
 		owner = string(b)
 	}
-	s := portableSettings{Version: 1, Owner: owner, At: time.Now().UTC(), Filesystem: active.Config.Filesystem, Members: active.Config.Members, Recovery: active.Config.Recovery}
+	s := portableSettings{SyncWrites: active.Config.SyncWrites, Version: 1, Owner: owner, At: time.Now().UTC(), Filesystem: active.Config.Filesystem, Members: active.Config.Members, Recovery: active.Config.Recovery}
 	data, err := json.Marshal(s)
 	if err != nil {
 		return errSettings
@@ -197,7 +197,7 @@ func restore(ctx context.Context, p Plan, r Request) error {
 			return err
 		}
 	}
-	cfg := unlock.Config{Filesystem: old.Filesystem, Members: old.Members, Recovery: old.Recovery}
+	cfg := unlock.Config{SyncWrites: old.SyncWrites, Filesystem: old.Filesystem, Members: old.Members, Recovery: old.Recovery}
 	data, err := json.Marshal(cfg)
 	if err != nil {
 		return errSettings
