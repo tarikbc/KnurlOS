@@ -83,6 +83,8 @@ func newSite(t *testing.T) *site {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.store.Close() })
+	// The panel and its server have one clock, or "today" depends on the day of the test.
+	s.store.Now = func() time.Time { return clock }
 	s.startPanel()
 
 	l, err := net.Listen("tcp", ":0")
