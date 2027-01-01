@@ -21,6 +21,7 @@ import (
 
 // Source is where the facts about the server come from.
 type Source struct {
+	Events  func(context.Context, string) (look.Facts, error)
 	Unlock  func(context.Context) (unlock.Plan, error)
 	Open    func(context.Context, string, []byte, bool) (unlock.Progress, error)
 	Look    func(ctx context.Context) (look.Facts, error)
@@ -32,6 +33,9 @@ type Source struct {
 // the gate, which has the network.
 func Sockets(helperPath, gatePath string) Source {
 	return Source{
+		Events: func(ctx context.Context, kind string) (look.Facts, error) {
+			return helper.AskEvents(ctx, helperPath, kind)
+		},
 		Unlock: func(ctx context.Context) (unlock.Plan, error) { return helper.AskUnlock(ctx, helperPath) },
 		Open: func(ctx context.Context, rev string, key []byte, ro bool) (unlock.Progress, error) {
 			return helper.AskOpen(ctx, helperPath, rev, key, ro)
@@ -48,6 +52,7 @@ var errHelperDown = errors.New("the helper does not answer")
 
 // watch says how the server is.
 type watch struct {
+	Alerts *Observer
 	Source
 	store *people.Store
 	down  atomic.Bool
@@ -116,6 +121,9 @@ func (w *watch) view(ctx context.Context) (v serverView, err error) {
 	p := <-disks
 	if p.State != "off" {
 		v.Unlock = &p
+	}
+	if w.Alerts != nil {
+		w.Alerts.Live(v.Findings, v.Facts, v.Unlock, v.Now)
 	}
 	return v, nil
 }

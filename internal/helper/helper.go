@@ -178,6 +178,8 @@ func newHelper(r readers) *helper {
 func (h *helper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch {
+	case path == "/events" && r.Method == http.MethodGet:
+		h.events(w, r)
 	case path == "/open" && h.read.root == "/":
 		openRequest(w, r, false)
 	case path == "/unlock" && r.Method == http.MethodGet:

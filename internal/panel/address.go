@@ -88,6 +88,9 @@ func (a *api) setAddress(w http.ResponseWriter, r *http.Request) {
 		addressFailed(w, r, err)
 		return
 	}
+	if a.watch.Alerts != nil {
+		a.watch.Alerts.Refresh()
+	}
 	send(w, http.StatusNoContent, nil)
 }
 
@@ -127,6 +130,9 @@ func (a *api) addressAgain(w http.ResponseWriter, r *http.Request) {
 		addressFailed(w, r, err)
 		return
 	}
+	if a.watch.Alerts != nil {
+		a.watch.Alerts.Refresh()
+	}
 	send(w, http.StatusNoContent, nil)
 }
 
@@ -140,6 +146,9 @@ func (a *api) stopAddress(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		addressFailed(w, r, err)
 		return
+	}
+	if a.watch.Alerts != nil {
+		a.watch.Alerts.Refresh()
 	}
 	send(w, http.StatusOK, map[string][]string{"left": append([]string{}, left...)})
 }

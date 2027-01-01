@@ -92,6 +92,14 @@ CREATE TABLE passkey (
  created INTEGER NOT NULL,
  used INTEGER
 ) STRICT;
+`, `
+CREATE TABLE incident (
+ id TEXT PRIMARY KEY,
+ key TEXT NOT NULL,
+ severity TEXT NOT NULL,
+ destination TEXT NOT NULL,
+ opened INTEGER NOT NULL
+) STRICT;
 `}
 
 // Open opens the file, and makes it if it does not exist.
