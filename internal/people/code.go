@@ -18,9 +18,10 @@ type CodeError struct{ Left int }
 func (e *CodeError) Error() string { return fmt.Sprintf("wrong code, %d tries left", e.Left) }
 
 var (
-	ErrCodeDead    = errors.New("the code does not work any more")
-	ErrOwnerExists = errors.New("there is an owner already")
-	ErrNoOwner     = errors.New("there is no owner")
+	ErrUsernameSpace = errors.New("a username cannot contain spaces")
+	ErrCodeDead      = errors.New("the code does not work any more")
+	ErrOwnerExists   = errors.New("there is an owner already")
+	ErrNoOwner       = errors.New("there is no owner")
 )
 
 const (
@@ -114,6 +115,12 @@ func (s *Store) CheckCode(ctx context.Context, code string) error {
 
 // CreateOwner makes the first person. It works one time.
 func (s *Store) CreateOwner(ctx context.Context, code, name, password string) (Person, error) {
+	// Normalize only new usernames. Older accounts can still sign in with
+	// their original full name, and recovery keeps that name unchanged.
+	name = nameKey(name)
+	if strings.ContainsRune(name, ' ') {
+		return Person{}, ErrUsernameSpace
+	}
 	if err := errors.Join(checkName(name), checkPassword(password)); err != nil {
 		return Person{}, err
 	}

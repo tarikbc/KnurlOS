@@ -24,7 +24,7 @@ func wrong(code string) string {
 func (d *device) signIn(name, password string) {
 	d.t.Helper()
 	d.see("I forgot the password")
-	d.fill("Name", name)
+	d.fill("Username", name)
 	d.fill("Password", password)
 	d.tap("Sign in")
 }
@@ -43,12 +43,18 @@ func TestSetup(t *testing.T) {
 	d.wantFocus("Setup code")
 	d.fill("Setup code", strings.ToLower(strings.Replace(code, "-", "", 1)))
 	d.tap("Start")
-	d.see("Who are you?", "You are the owner.", "2 of 2")
+	d.see("Choose a username", "You are the owner.", "2 of 2")
 	d.notSee("Tries left")
 
 	d.tap("Create account")
-	d.see("Type your name first.")
-	d.fill("Your name", "João")
+	d.see("Type your username first.")
+	d.see("Use lowercase letters without spaces.")
+	d.fill("Username", "Alex Lee")
+	d.fill("Password for the panel", "correct horse")
+	d.tap("Create account")
+	d.see("Remove the spaces from your username.")
+	d.wantFocus("Username")
+	d.fill("Username", "João")
 	d.fill("Password for the panel", "1234567")
 	d.tap("Create account")
 	d.see("Use 8 or more characters for the password.")
@@ -72,14 +78,14 @@ func TestSetupCodeDies(t *testing.T) {
 	d.see("Setup code")
 	d.fill("Setup code", code)
 	d.tap("Start")
-	d.see("Who are you?")
+	d.see("Choose a username")
 	d.do(chromedp.Reload()) // the page does not keep the code
 	d.see("This is your server")
 	d.fill("Setup code", code)
 	d.tap("Start")
-	d.see("Who are you?")
+	d.see("Choose a username")
 	code = s.code() // somebody typed `knurlos code` again
-	d.fill("Your name", "João")
+	d.fill("Username", "João")
 	d.fill("Password for the panel", "correct horse")
 	d.tap("Create account")
 	d.see("This is your server", "That is not the code. Tries left: 9.")
@@ -87,8 +93,8 @@ func TestSetupCodeDies(t *testing.T) {
 
 	d.fill("Setup code", code)
 	d.tap("Start")
-	d.see("Who are you?")
-	if name := ask[string](d, "document.querySelector('input').value"); name != "João" {
+	d.see("Choose a username")
+	if name := ask[string](d, "document.querySelector('input').value"); name != "joão" {
 		t.Errorf("the typed name is gone: %q", name)
 	}
 	d.tap("Back")
@@ -103,8 +109,8 @@ func TestDoubleTapMakesOneOwner(t *testing.T) {
 	d.see("Setup code")
 	d.fill("Setup code", s.code())
 	d.tap("Start")
-	d.see("Who are you?")
-	d.fill("Your name", "João")
+	d.see("Choose a username")
+	d.fill("Username", "João")
 	d.fill("Password for the panel", "correct horse")
 	d.do(chromedp.DoubleClick(button("Create account")))
 	d.see(allGood)
@@ -124,8 +130,8 @@ func TestSecondDeviceInTheSetup(t *testing.T) {
 		d.see("Setup code")
 		d.fill("Setup code", code)
 		d.tap("Start")
-		d.see("Who are you?")
-		d.fill("Your name", "João")
+		d.see("Choose a username")
+		d.fill("Username", "João")
 		d.fill("Password for the panel", "correct horse")
 	}
 	a.tap("Create account")
@@ -141,16 +147,16 @@ func TestSignInWrongAndWait(t *testing.T) {
 	s := newSite(t).withOwner("João")
 	d := s.device()
 	d.see("Sign in")
-	d.notSee("João")
+	d.notSee("joão")
 	d.tap("Sign in")
-	d.see("Type your name first.")
-	d.fill("Name", "João")
+	d.see("Type your username first.")
+	d.fill("Username", "João")
 	d.tap("Sign in")
 	d.see("Type the password first.")
 	for range 5 {
 		d.fill("Password", "wrong horse")
 		d.tap("Sign in")
-		d.see("The name or the password is not correct.")
+		d.see("The username or the password is not correct.")
 		d.wantFocus("Password")
 	}
 	d.fill("Password", "correct horse")
@@ -188,7 +194,7 @@ func TestAccentsInTwoForms(t *testing.T) {
 	d := s.device()
 	d.see("I forgot the password")
 	// As a paste, because the test tool cannot type the accent alone.
-	d.do(chromedp.Click(field("Name")), command(input.InsertText, input.InsertTextParams{Text: "  Joa\u0303o "}))
+	d.do(chromedp.Click(field("Username")), command(input.InsertText, input.InsertTextParams{Text: "  Joa\u0303o "}))
 	d.fill("Password", "correct horse")
 	d.tap("Sign in")
 	d.see(allGood)
@@ -196,7 +202,7 @@ func TestAccentsInTwoForms(t *testing.T) {
 
 func TestNameIsText(t *testing.T) {
 	t.Parallel()
-	const name = `<img src=x onerror="document.title='bad'"> & "Zé" {n}`
+	const name = `<svg/onload="alert(1)">&"zé"{n}`
 	s := newSite(t).withOwner(name)
 	d := s.device()
 	d.signIn(name, "correct horse")
@@ -243,7 +249,7 @@ func TestForgottenPassword(t *testing.T) {
 
 	other.seeWithin(14*time.Second, "I forgot the password")
 	other.signIn("João", "correct horse")
-	other.see("The name or the password is not correct.")
+	other.see("The username or the password is not correct.")
 }
 
 // The other device was signed out by the new password. It reads this when somebody looks at it again.
@@ -290,7 +296,7 @@ func TestNoConnection(t *testing.T) {
 	d.do(chromedp.Reload())
 	d.see("The panel does not answer", "Try again in a minute.")
 	d.notSee(allGood)
-	guest.fill("Name", "João")
+	guest.fill("Username", "João")
 	guest.fill("Password", "correct horse")
 	guest.tap("Sign in")
 	guest.see("The panel does not answer")
@@ -374,7 +380,7 @@ func TestPasswordManagers(t *testing.T) {
 	want(d, "one-time-code/text")
 	d.fill("Setup code", s.code())
 	d.tap("Start")
-	d.see("Who are you?")
+	d.see("Choose a username")
 	want(d, "username/text new-password/password")
 	s.withOwner("João")
 	d.do(chromedp.Reload())
@@ -397,8 +403,8 @@ func TestKeyboardOnly(t *testing.T) {
 	d.keys(code, kb.Tab)
 	d.wantFocus("Start")
 	d.keys(kb.Enter)
-	d.see("Who are you?")
-	d.wantFocus("Who are you?")
+	d.see("Choose a username")
+	d.wantFocus("Choose a username")
 	d.keys(kb.Tab, "João", kb.Tab)
 	d.wantFocus("Password for the panel")
 	d.keys("short", kb.Enter)
@@ -423,7 +429,7 @@ func TestNamesForAScreenReader(t *testing.T) {
 	d := newSite(t).withOwner("João").device()
 	d.see("I forgot the password")
 	d.tap("Sign in")
-	d.see("Type your name first.")
+	d.see("Type your username first.")
 	got := ask[string](d, `(() => {
 		const bad = [], all = s => [...document.querySelectorAll(s)];
 		if (all('h1').length != 1 || all('main').length != 1) bad.push('one title, one main part');
@@ -432,7 +438,7 @@ func TestNamesForAScreenReader(t *testing.T) {
 		for (const e of all('button')) if (!e.innerText.trim() && !e.ariaLabel) bad.push(e.outerHTML);
 		for (const e of all('svg')) if (!e.closest('[aria-hidden=true]')) bad.push('picture');
 		const line = document.querySelector('[role=alert]'), field = document.activeElement;
-		if (line?.innerText != 'Type your name first.') bad.push('alert');
+		if (line?.innerText != 'Type your username first.') bad.push('alert');
 		if (field.ariaInvalid != 'true' || field.getAttribute('aria-describedby') != line?.id) bad.push('the field does not say what is wrong');
 		return bad.join('; ')
 	})()`)
@@ -486,7 +492,7 @@ const layout = `(() => {
 
 // Each screen, at five sizes, dark and light.
 func TestSizes(t *testing.T) {
-	long := "Wilhelmina " + strings.Repeat("W", 49) // 60 characters, the longest name
+	long := strings.Repeat("w", 60) // 60 characters, the longest name
 	screens := []struct {
 		name string
 		open func(t *testing.T) *device
@@ -513,8 +519,8 @@ func TestSizes(t *testing.T) {
 			d.see("Setup code")
 			d.fill("Setup code", s.code())
 			d.tap("Start")
-			d.see("Who are you?")
-			d.fill("Your name", "João")
+			d.see("Choose a username")
+			d.fill("Username", "João")
 			d.fill("Password for the panel", "short")
 			d.tap("Create account")
 			d.see("Use 8 or more")

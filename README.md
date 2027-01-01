@@ -126,6 +126,8 @@ I took these pictures in the panel with data from an example server.
 
 ### From a browser to the Home Screen
 
+During setup, choose a **username** without spaces, such as `alex.lee`. KnurlOS saves new usernames in lowercase. If you already have an account, your original name still works.
+
 I use one address for the panel and its passkeys. Each server owner chooses a name under their own domain.
 
 1. In **Server → Safe address**, enter a name such as `nas.example.net`. The name and its private IP address appear in public DNS.

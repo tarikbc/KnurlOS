@@ -361,7 +361,7 @@ func TestBackAndReload(t *testing.T) {
 	d.open("Disks")
 	d.see("All disks are healthy.")
 	d.tap("Back")
-	d.see("Alex", "Jobs")
+	d.see("alex", "Jobs")
 	d.wantPlace("#server")
 }
 

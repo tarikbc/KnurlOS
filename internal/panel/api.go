@@ -104,6 +104,7 @@ var failures = []struct {
 	status int
 	name   string
 }{
+	{people.ErrUsernameSpace, http.StatusBadRequest, "username_space"},
 	{people.ErrNameMissing, http.StatusBadRequest, "name_missing"},
 	{people.ErrNameLong, http.StatusBadRequest, "name_long"},
 	{people.ErrPasswordShort, http.StatusBadRequest, "password_short"},

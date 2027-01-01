@@ -168,18 +168,18 @@ func TestInstall(t *testing.T) {
 		{"the address opens, and the code makes the owner", func(t *testing.T) {
 			phone.want("GET", "/", nil, 200, "KnurlOS")
 			cert = phone.cert
-			phone.want("POST", "/api/setup", map[string]string{"code": code, "name": "João", "password": password}, 201, "João")
+			phone.want("POST", "/api/setup", map[string]string{"code": code, "name": "João", "password": password}, 201, "joão")
 			v.PowerCut() // at once: nothing had time to go to the disk by itself
 		}},
 		{"the owner is there after a power cut", func(t *testing.T) {
 			v.Start()
-			phone.wantPerson("João")
+			phone.wantPerson("joão")
 			if !bytes.Equal(phone.cert, cert) {
 				t.Error("the certificate is new, so each browser shows its warning again")
 			}
 			computer := v.browser(t, 443)
-			computer.want("POST", "/api/signin", map[string]string{"name": "João", "password": password}, 200, "João")
-			computer.wantPerson("João")
+			computer.want("POST", "/api/signin", map[string]string{"name": "João", "password": password}, 200, "joão")
+			computer.wantPerson("joão")
 		}},
 		{"only two ports are open, and nothing runs as root", func(t *testing.T) {
 			more := ""
@@ -240,7 +240,7 @@ func TestInstall(t *testing.T) {
 			}
 			phone.want("POST", "/api/address/stop", map[string]string{"password": password}, 200, `"left":[]`)
 			v.must("sudo test ! -e /var/lib/knurlos-gate/setting.json")
-			phone.wantPerson("João")
+			phone.wantPerson("joão")
 		}},
 		{"the panel comes back after a crash", func(t *testing.T) {
 			killed := make(chan error, 1)
@@ -266,13 +266,13 @@ func TestInstall(t *testing.T) {
 			if err := <-killed; err != nil {
 				t.Fatal(err)
 			}
-			phone.wantPerson("João")
+			phone.wantPerson("joão")
 		}},
 		{"a new password ends the old sessions", func(t *testing.T) {
 			tablet := v.browser(t, 443)
 			reset := find(t, resetCode, v.must("sudo knurlos code"))
-			tablet.want("POST", "/api/reset", map[string]string{"code": reset, "password": "another horse"}, 200, "João")
-			tablet.wantPerson("João")
+			tablet.want("POST", "/api/reset", map[string]string{"code": reset, "password": "another horse"}, 200, "joão")
+			tablet.wantPerson("joão")
 			phone.wantStranger()
 			phone = tablet
 		}},
@@ -295,7 +295,7 @@ func TestInstall(t *testing.T) {
 			if exe := v.must("sudo readlink /proc/$(systemctl show -P MainPID knurlos-panel)/exe"); strings.Contains(exe, "deleted") {
 				t.Error("the old program still runs")
 			}
-			phone.wantPerson("João")
+			phone.wantPerson("joão")
 			if !bytes.Equal(phone.cert, cert) {
 				t.Error("the certificate is new")
 			}
@@ -315,7 +315,7 @@ func TestInstall(t *testing.T) {
 			}
 			v.must("sudo test -s /var/lib/knurlos/panel.db && sudo test ! -e /run/knurlos-helper.sock")
 			v.must("sudo apt-get install -y ./newer.deb 2>&1")
-			phone.wantPerson("João")
+			phone.wantPerson("joão")
 		}},
 		{"purge takes all away", func(t *testing.T) {
 			v.must("sudo apt-get purge -y knurlos 2>&1")
@@ -345,7 +345,7 @@ func TestInstallWithPortInUse(t *testing.T) {
 	}
 	phone := v.browser(t, 8443)
 	phone.want("GET", "/", nil, 200, "KnurlOS")
-	phone.want("POST", "/api/setup", map[string]string{"code": find(t, setupCode, out), "name": "Ana", "password": password}, 201, "Ana")
+	phone.want("POST", "/api/setup", map[string]string{"code": find(t, setupCode, out), "name": "Ana", "password": password}, 201, "ana")
 
 	// The address without a port goes to the right one.
 	phone.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -387,5 +387,5 @@ func TestInstallWithoutCable(t *testing.T) {
 	out = v.must("sudo knurlos welcome")
 	find(t, address, out)
 	phone := v.browser(t, 443)
-	phone.want("POST", "/api/setup", map[string]string{"code": find(t, setupCode, out), "name": "Ana", "password": password}, 201, "Ana")
+	phone.want("POST", "/api/setup", map[string]string{"code": find(t, setupCode, out), "name": "Ana", "password": password}, 201, "ana")
 }
