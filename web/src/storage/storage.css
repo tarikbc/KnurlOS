@@ -1,0 +1,44 @@
+.storage-flow { overflow-wrap: anywhere }
+.storage-flow .status, .storage-flow .action { min-width: 0 }
+.storage-flow .key { padding: 10px 18px; line-height: 1.25; margin-top: 18px }
+.storage-flow .keys .key { margin: 0 }
+.storage-flow .key:disabled { opacity: .5; cursor: default }
+.storage-flow .action .link { justify-content: center; min-width: 44px; font-size: 16px }
+.storage-flow .field button { min-height: 44px }
+.storage-flow h2 { margin: 24px 0 9px; font-size: 21px; font-weight: 600 }
+.storage-flow h2:first-child { margin-top: 0 }
+.storage-flow .small + .small { margin-top: 12px }
+.storage-flow .notice { margin: 18px 0 }
+.storage-flow .bay + .bay { border-top: 1px solid var(--groove); box-shadow: inset 0 1px var(--glint); border-radius: 0 }
+.storage-flow .bay .line { font-size: 16px; margin-bottom: 5px }
+.storage-flow .bay .value, .storage-flow .bay .small { color: var(--ink) }
+.storage-flow .option { display: flex; align-items: center; gap: 13px; min-height: 61px; padding: 10px 0; border-bottom: 1px solid var(--groove); box-shadow: 0 1px var(--glint); cursor: pointer }
+.storage-flow .option input { width: 23px; height: 44px; accent-color: var(--ink); flex: none; margin: 0; cursor: pointer }
+.storage-flow .option + .small { margin-top: 17px }
+.storage-flow .paper { margin-top: 23px; display: grid; grid-template-columns: 1fr 1fr; padding: 6px 16px; background: var(--black-in); color: var(--on-black); box-shadow: inset 0 2px 4px #000, 0 1px var(--glint); border-radius: 6px; column-gap: 15px }
+.storage-flow .paper span { font-size: clamp(17px,1.65vw,21px); letter-spacing: .12em; padding: 12px 0; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid #ffffff23 }
+.storage-flow .paper span:nth-last-child(-n+2) { border: 0 }
+.storage-flow .paper i { font-size: 13px; font-style: normal; color: #afb4b8 }
+.storage-flow .paper b { font-weight: 500 }
+.storage-flow .sim { padding: 10px 16px 17px }
+.storage-flow .lane { display: block; width: 100%; padding: 10px 0 12px }
+.storage-flow .lane + .lane { border-top: 1px solid var(--groove) }
+.lane strong { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600 }
+.lane strong span { margin-left: auto; font-weight: 500 }
+.cells { display: grid; grid-template-columns: repeat(6,1fr); gap: 5px; padding: 5px; background: var(--black-in); border-radius: 5px; margin-top: 7px; box-shadow: 0 1px var(--glint), inset 0 2px 2px #000 }
+.cells i { height: 26px; display: grid; place-items: center; font-style: normal; font-weight: 600; color: #191c1e; font-size: 14px; border-radius: 3px; background: linear-gradient(#eff1f1,#b3b9bd) }
+.cells i.blank { background: var(--dark-led); opacity: .28; color: transparent }
+.lane[aria-pressed=true] .cells i { opacity: .18 }
+.simresult { display: flex; gap: 10px; align-items: baseline; min-height: 38px; font-size: 15px; padding-top: 6px }
+.storage-flow .slide { position: relative; border-radius: 32px; overflow: hidden; margin: 22px 0 8px; min-height: 62px; color: var(--on-black); background: var(--black-in); box-shadow: 0 1px var(--glint), inset 0 2px 4px #000; display: flex; align-items: center; justify-content: center; padding: 12px 20px 12px 70px }
+.storage-flow .slide strong { text-align: center; line-height: 1.25; font-weight: 500 }
+.storage-flow .slide input { position: absolute; inset: 0; height: 100%; width: 100%; margin: 0; opacity: 0; cursor: grab; touch-action: pan-y }
+.storage-flow .thumb { position: absolute; left: 6px; top: calc(50% - 25px); width: 50px; height: 50px; display: grid; place-items: center; box-shadow: var(--second-edge); background: linear-gradient(#fafafa,#aeb4b7); color: #1a1b1e; border-radius: 50%; pointer-events: none; font-size: 28px }
+.storage-flow .slide:focus-within { outline: 2px solid var(--ink); outline-offset: 4px }
+.storage-flow .receipt { margin-top: 26px; padding: 17px; border-radius: var(--plate); background: var(--raise) }
+.storage-flow progress { width: 75%; margin-right: 10px; accent-color: var(--ink) }
+.storage-flow[aria-busy=true] .action { opacity: .65; cursor: wait }
+@media (max-width: 340px) {
+  .storage-flow .unlock { padding-inline: 16px }
+  .storage-flow .paper { column-gap: 10px; padding-inline: 12px }
+}

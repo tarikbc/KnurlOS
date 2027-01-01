@@ -31,7 +31,7 @@ export function youScreen(panel, way) {
     if (/\s/u.test(name)) return {field: 'name', text: t('setup.you.space')}
     if ([...password].length < 8) return {field: 'password', text: t('setup.you.short')}
     const answer = await call('/api/setup', {code: panel.code, name, password})
-    if (answer.ok) return panel.enter(answer.data)
+    if (answer.ok) return panel.enter({...answer.data, diskSetup: true})
     if (answer.data.error == 'owner_exists') return panel.hasOwner()
     const bad = problem(answer)
     if (bad.field != 'code') return bad

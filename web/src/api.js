@@ -5,12 +5,17 @@ const patience = 20000 // ms
 // "é" can be one character or two. Both ways must give the same password.
 // A disk key can contain combining characters and leading or trailing spaces.
 // Preserve those exact bytes, including for an existing recovery key.
-const sameForm = (name, value) => typeof value == 'string' && !['secret','appPassword','url'].includes(name) ? value.normalize('NFC') : value
+const sameForm = (name, value) => typeof value == 'string' && !['secret','next','appPassword','url'].includes(name) ? value.normalize('NFC') : value
 
 // call asks the panel. With a body it is a POST. It never throws: without a
 // connection the status is 0.
 export async function call(path, body, limit = patience) {
   const options = {cache: 'no-store', signal: AbortSignal.timeout(limit)}
+  // A storage request may carry an owner password or disk key.
+  if (path.startsWith('/api/storage')) {
+    options.mode = 'same-origin'
+    options.redirect = 'error'
+  }
   if (body) {
     options.method = 'POST'
     options.headers = {'Content-Type': 'application/json'}

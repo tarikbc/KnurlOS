@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tarikbc/KnurlOS/internal/people"
+	"github.com/tarikbc/KnurlOS/internal/storage"
 	"github.com/tarikbc/KnurlOS/internal/unlock"
 )
 
@@ -42,22 +43,7 @@ func (a *api) diskState(w http.ResponseWriter, r *http.Request) {
 func checkedGroups(text string) (string, int) {
 	digits := strings.NewReplacer(" ", "", "-", "").Replace(text)
 	for i := range 8 {
-		total := 0
-		for j := range 6 {
-			k := 6*i + j
-			if k >= len(digits) || digits[k] < '0' || digits[k] > '9' {
-				return "", i + 1
-			}
-			n := int(digits[k] - '0')
-			if j%2 == 0 {
-				n *= 2
-				if n > 9 {
-					n -= 9
-				}
-			}
-			total += n
-		}
-		if total%10 != 0 {
+		if len(digits) < (i+1)*6 || !storage.ValidGroup(digits[i*6:(i+1)*6]) {
 			return "", i + 1
 		}
 	}

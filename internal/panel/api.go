@@ -26,11 +26,12 @@ const (
 )
 
 type api struct {
-	disks attempts
-	store *people.Store
-	limit *people.Limiter // for passwords
-	codes *people.Limiter // for codes: one address must not use up all tries
-	watch *watch
+	storagePlans approvals
+	disks        attempts
+	store        *people.Store
+	limit        *people.Limiter // for passwords
+	codes        *people.Limiter // for codes: one address must not use up all tries
+	watch        *watch
 
 	// mark is new after each start. With it the browser knows that the new address
 	// leads to this server and not to another one.
@@ -48,6 +49,7 @@ func handler(s *people.Store, l *people.Limiter, server *watch, files fs.FS) htt
 	a := &api{disks: attempts{limit: people.NewLimiter()}, store: s, limit: l, codes: people.NewLimiter(), watch: server, mark: rand.Text()}
 	calls := http.NewServeMux()
 	a.deviceRoutes(calls)
+	a.storageRoutes(calls)
 	a.deliveryRoutes(calls)
 	a.signalRoutes(calls)
 	calls.HandleFunc("GET /api/unlock", a.owner(a.diskState))

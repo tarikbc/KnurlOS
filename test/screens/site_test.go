@@ -79,6 +79,7 @@ type site struct {
 
 	address *safeAddress
 	locks   diskFixture
+	storage storageFixture
 }
 
 func newSite(t *testing.T) *site {
@@ -159,7 +160,7 @@ func (s *site) startPanel() {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	h := panel.Handler(s.store, s.limit, panel.Source{Look: s.look, Log: s.log, Address: s.address, Unlock: s.locks.status, Open: s.locks.open}, web.Files())
+	h := panel.Handler(s.store, s.limit, panel.Source{Look: s.look, Log: s.log, Address: s.address, Unlock: s.locks.status, Open: s.locks.open, Storage: s.storage.run}, web.Files())
 	s.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.hang.Load() {
 			<-r.Context().Done()

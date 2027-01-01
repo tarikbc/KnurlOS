@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tarikbc/KnurlOS/internal/look"
+	"github.com/tarikbc/KnurlOS/internal/storage"
 	"github.com/tarikbc/KnurlOS/internal/unit"
 	"github.com/tarikbc/KnurlOS/internal/unlock"
 )
@@ -180,6 +181,10 @@ func (h *helper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/events" && r.Method == http.MethodGet:
 		h.events(w, r)
+	case path == "/storage" && h.read.root == "/":
+		storageRoute(w, r, func(ctx context.Context, in storage.Request) (storage.Result, error) {
+			return AskStorage(ctx, storageSocket, in)
+		})
 	case path == "/open" && h.read.root == "/":
 		openRequest(w, r, false)
 	case path == "/unlock" && r.Method == http.MethodGet:

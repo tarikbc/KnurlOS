@@ -34,16 +34,19 @@ function page(panel, head, lead, light, plan, actions, detail) {
 
 // Each group ends in a Luhn digit. Existing LUKS recovery text has no
 // format: only validate a key registered as eight groups.
+export function validGroup(group) {
+  if (!/^[0-9]{6}$/.test(group)) return false
+  const sum = [...group].reduce((n, digit, j) => {
+    const value = Number(digit) * (j % 2 ? 1 : 2)
+    return n + (value > 9 ? value - 9 : value)
+  }, 0)
+  return sum % 10 == 0
+}
+
 function wrongGroup(input) {
   const digits = input.replace(/[ -]/g, '')
   for (let i = 0; i < 8; i++) {
-    const group = digits.slice(6 * i, 6 * (i + 1))
-    if (!/^[0-9]{6}$/.test(group)) return i + 1
-    const sum = [...group].reduce((n, digit, j) => {
-      const value = Number(digit) * (j % 2 ? 1 : 2)
-      return n + (value > 9 ? value - 9 : value)
-    }, 0)
-    if (sum % 10) return i + 1
+    if (!validGroup(digits.slice(6 * i, 6 * (i + 1)))) return i + 1
   }
   return digits.length != 48 ? 8 : 0
 }
@@ -147,12 +150,17 @@ export function unlockScreen(state, panel) {
     return
   }
   const check = key(t('unlock.check'), () => panel.ask(true))
+  const repair = link(t('store.repair'), () => {
+    for (const input of document.querySelectorAll('.unlock input[name=secret]')) input.value = ''
+    panel.choice = null
+    panel.go('server', 'storage')
+  })
   const last = t('unlock.last', {time: at(state.server.unlockTime ?? state.server.now)})
   if (state.mode != 'good' || state.unreachable) {
     if (!panel.choice && !panel.showResult) return
     return page(panel, state.why.title, last, '', p, [note(t('unlock.continues')), check])
   }
-  if (p.state == 'unknown' || !p.members?.length || !p.revision) return page(panel, t('unlock.unknown'), t('unlock.checkFailed'), 'warn', null, check)
+  if (p.state == 'unknown' || !p.members?.length || !p.revision) return page(panel, t('unlock.unknown'), t('unlock.checkFailed'), 'warn', null, [check, repair])
   const opened = p.state == 'open' && p.mounted && !p.readOnly
   if (opened && p.failed?.length) return page(panel, t('unlock.stalled'), t('unlock.mounted'), 'warn', p, [services(p), check])
   if (opened && !p.waiting?.length) {
@@ -181,13 +189,13 @@ export function unlockScreen(state, panel) {
       last, '', p, [alert, list(steps), services(p), check])
   }
   if (p.mounted && p.readOnly) return page(panel, t('unlock.partial'), t('unlock.readonly'), 'warn', p,
-    [note(t('unlock.copy')), key(t('unlock.again'), () => panel.ask(true))])
+    [note(t('unlock.copy')), key(t('unlock.again'), () => panel.ask(true)), repair])
   const missing = (p.members ?? []).filter(m => m.state == 'missing')
   if (missing.length && !choice.confirmed) {
     const head = t('unlock.missing', {n: missing.length, names: all(missing.map(m => disk(m.number)))})
     return page(panel, head, p.degraded ? t('unlock.lastMirror') : t('unlock.unsafe'), 'bad', p,
       [note(t('unlock.cables')), key(t('unlock.again'), () => panel.ask(true)),
-        p.degraded && link(t('unlock.degraded'), () => { choice.confirmed = true; panel.draw('forward') })],
+        p.degraded && link(t('unlock.degraded'), () => { choice.confirmed = true; panel.draw('forward') }), repair],
       note(t('unlock.labels', {labels: all(missing.map(m => m.label))})))
   }
   if (choice.view == 'lost') return page(panel, t('unlock.both'), t('unlock.noKey'), '', p,
@@ -202,5 +210,5 @@ export function unlockScreen(state, panel) {
   const when = moment(p.boot?.start)
   const cause = p.boot?.cause == 'scheduled' ? t('unlock.scheduled') : t('unlock.unknownCause')
   const reason = when ? t('unlock.boot', {time: at(when), cause}) : cause
-  return page(panel, p.state == 'partial' ? t('unlock.part') : t('storage.locked.title'), reason, 'warn', p, actions, waiting)
+  return page(panel, p.state == 'partial' ? t('unlock.part') : t('storage.locked.title'), reason, 'warn', p, [actions, p.state == 'closed' && repair], waiting)
 }

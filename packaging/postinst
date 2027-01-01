@@ -9,8 +9,9 @@ configure | abort-upgrade | abort-deconfigure | abort-remove) ;;
 esac
 
 systemd-sysusers /usr/lib/sysusers.d/knurlos.conf
+mkdir -p /etc/knurlos
 
-for unit in knurlos-open.socket knurlos-helper.socket knurlos-panel.service knurlos-gate.service; do
+for unit in knurlos-storage.socket knurlos-open.socket knurlos-helper.socket knurlos-panel.service knurlos-gate.service; do
 	deb-systemd-helper unmask "$unit" >/dev/null || true
 	# A service that the owner turned off stays off.
 	if deb-systemd-helper --quiet was-enabled "$unit"; then
@@ -26,11 +27,11 @@ if [ -d /run/systemd/system ]; then
 		# The next question starts the new helper. Both stop together: a question
 		# between them starts the old one again, and then the socket stays closed.
 		deb-systemd-invoke stop knurlos-helper.socket knurlos-helper.service >/dev/null || true
-		deb-systemd-invoke start knurlos-open.socket knurlos-helper.socket >/dev/null || true
+		deb-systemd-invoke start knurlos-storage.socket knurlos-open.socket knurlos-helper.socket >/dev/null || true
 		deb-systemd-invoke restart knurlos-panel.service knurlos-gate.service >/dev/null || true
 	else
 		# If one does not start, the next step says why in plain words.
-		deb-systemd-invoke start knurlos-open.socket knurlos-helper.socket knurlos-panel.service knurlos-gate.service >/dev/null 2>&1 || true
+		deb-systemd-invoke start knurlos-storage.socket knurlos-open.socket knurlos-helper.socket knurlos-panel.service knurlos-gate.service >/dev/null 2>&1 || true
 	fi
 fi
 

@@ -79,3 +79,14 @@ func (s *Store) EndSession(ctx context.Context, token string) error {
 	_, err := s.db.ExecContext(ctx, "DELETE FROM session WHERE token_hash = ?", tokenHash(token))
 	return err
 }
+
+// FreshSession checks the actual password or passkey sign-in, not the last
+// request made by a browser that still has the session cookie.
+func (s *Store) FreshSession(ctx context.Context, token string, limit time.Duration) bool {
+	var created int64
+	if err := s.db.QueryRowContext(ctx, "SELECT created FROM session WHERE token_hash = ?", tokenHash(token)).Scan(&created); err != nil {
+		return false
+	}
+	age := s.Now().Sub(time.Unix(created, 0))
+	return age >= 0 && age < limit
+}

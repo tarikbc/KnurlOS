@@ -1,6 +1,14 @@
 #!/bin/sh
 set -e
 
+if [ -d /run/systemd/system ] && [ -e /run/knurlos-open/lock ]; then
+ exec 9<>/run/knurlos-open/lock
+ if ! flock -n 9; then
+  echo "A disk operation is active. Wait for it to finish." >&2
+  exit 1
+ fi
+fi
+
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
-	deb-systemd-invoke stop knurlos-gate.service knurlos-panel.service knurlos-helper.socket knurlos-helper.service knurlos-open.socket knurlos-open.service >/dev/null || true
+	deb-systemd-invoke stop knurlos-gate.service knurlos-panel.service knurlos-helper.socket knurlos-helper.service knurlos-storage.socket knurlos-open.socket knurlos-open.service knurlos-storage.service >/dev/null || true
 fi
