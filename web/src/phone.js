@@ -126,15 +126,19 @@ export async function available() {
   return (await call('/api/passkey')).data.available
 }
 
+export async function assertion({challenge, domain}) {
+  const c = await navigator.credentials.get({publicKey: {challenge: bytes(challenge), rpId: domain, userVerification: 'required', timeout: 110000}})
+  return {...common(c), challenge, signature: encode(c.response.signature), user: encode(c.response.userHandle)}
+}
+
 export async function signIn(enter) {
   const start = await call('/api/passkey/start', {})
   if (!start.ok) return problem(start)
-  const {challenge, domain} = start.data
   try {
-    const c = await navigator.credentials.get({publicKey: {challenge: bytes(challenge), rpId: domain, userVerification: 'required', timeout: 110000}})
-    const answer = await call('/api/passkey/signin', {...common(c), challenge, signature: encode(c.response.signature), user: encode(c.response.userHandle)})
+    const proof = await assertion(start.data)
+    const answer = await call('/api/passkey/signin', proof)
     if (!answer.ok) return answer.status == 403 ? wrong() : problem(answer)
-    keep('device', encode(c.rawId))
+    keep('device', proof.id)
     await enter(answer.data)
   } catch { return wrong() }
 }

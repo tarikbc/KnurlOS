@@ -34,6 +34,7 @@ function where(address = location.hash.slice(1).split('/')) {
     [tab, a, b] = address.map(decodeURIComponent)
   } catch { /* somebody typed an address that is none */ }
   if (tab == 'apps') return {tab, tray: a && (b ? ['machine', b] : ['app', a])}
+  if (tab == 'server' && a == 'storage') return {tab, part: a}
   if (tab == 'server' && parts.includes(a)) return {tab, part: a, tray: b && {jobs: ['job', b], disks: ['disk', b], you: ['you', b]}[a]}
   if (tab == 'server') return {tab}
   return {tab: 'home', tray: b && Object.hasOwn(details, a) && [a, b]}
@@ -74,13 +75,38 @@ const brand = h('div', {class: 'brand'}), main = nav(tabs, go), screen = h('main
 const frame = h('div', {class: 'frame'}, h('nav', {class: 'front', 'aria-label': t('nav.main')}, brand, main), screen)
 let mode = '' // what the screen shows now
 
+// Disk setup has its own steps. Keep them through a live status update.
+// Leaving this route drops the draft, including any unsubmitted keys.
+function storageScreen(panel, state) {
+  const slot = h('div', {class: 'storage-flow'}, title(t('store.open'), '', t('page.loading')))
+  slot.live = state
+  slot.take = next => {
+    slot.live = next.live
+    panel.storage?.update(next.live)
+  }
+  queueMicrotask(async () => {
+    if (!slot.isConnected) return
+    try {
+      const storage = await import('./storage/storage.js')
+      if (slot.isConnected && panel.active()) panel.storage = storage.start(panel, slot, slot.live)
+    } catch {
+      if (slot.isConnected) slot.replaceChildren(title(t('store.open'), 'warn', t('error.other')),
+        h('button', {class: 'link', onclick: close}, t('key.back')))
+    }
+  })
+  return slot
+}
+
 function content(state, place) {
   const {server} = state, picked = place.tray?.[1]
+  if (place.part == 'storage' && (server || panel.storage)) return ['storage', storageScreen(panel, state)]
   if (state.mode == 'lost') return ['lost', lostScreen(state, () => live.ask(true))]
   if (!server) return ['before', before(state)]
   if (place.tab == 'home') {
     const home = homeScreen(state, go)
     if (state.mode == 'good' && !server.findings.length && panel.offer) home.firstElementChild.after(offer(panel))
+    if (panel.diskSetup && state.mode == 'good') home.firstElementChild.after(
+      h('button', {class: 'link', 'data-key': 'setup', onclick: () => { panel.diskSetup = false; go('server', 'storage') }}, t('store.open')))
     return ['home', home]
   }
   if (place.tab == 'server') return [wide.matches ? 'server' : `server ${place.part}`, serverScreen(server, go, wide.matches, place.part, panel)]
@@ -95,10 +121,14 @@ function draw(way = '') {
   if (state.server) panel.allowed ??= panel.cameIn && state.server.address?.domain || ''
   if (place.part != 'alerts') panel.alerts = null
   if (place.part != 'address' && !panel.turn?.domain) panel.turn = null
-  const lock = unlockScreen(state, panel)
+  const recovery = place.part == 'storage' && panel.person.role == 'owner' &&
+    (state.server?.unlock?.readOnly || ['missing', 'unknown', 'closed'].includes(state.server?.unlock?.state))
+  const lock = !recovery && unlockScreen(state, panel)
   const [name, inside] = lock ? ['unlock', lock] : content(state, place), old = screen.firstElementChild, focus = document.activeElement, first = !frame.isConnected
-  const body = h('div', {class: `body ${way}`, 'data-key': lock ? name : `${name} ${wide.matches}`}, inside)
-  frame.classList.toggle('locked', !!lock)
+  const full = !!lock || name == 'storage'
+  if (name != 'storage') clearStorage()
+  const body = h('div', {class: `body ${way}`, 'data-key': full ? name : `${name} ${wide.matches}`}, inside)
+  frame.classList.toggle('locked', full)
   const oldHeading = old?.querySelector('h1')?.textContent
   mode = state.mode
   const opening = lock && !state.unreachable && ['opening', 'mounting', 'mount'].includes(state.server?.unlock?.state)
@@ -142,17 +172,23 @@ function tick() {
 
 // enter shows the server to a person. does has what the screens cannot do alone:
 // signOut, and out for a session that ended.
-export function enter(person, does) {
+export function enter(person, does, diskSetup) {
   if (panel) return draw('backward')
-  panel = {...does, person, go, ask: live.ask, close, draw, hasAlerts: parts.includes('alerts'), active() { return panel === this }}
+  panel = {...does, person, diskSetup, go, ask: live.ask, close, draw, hasAlerts: parts.includes('alerts'), active() { return panel === this }}
   if (person.role != 'owner') return draw()
   live.start({draw: () => draw(), tick, out: does.out})
   setTimeout(() => panel && !frame.isConnected && draw(), 300) // a fast answer comes first
 }
 
+function clearStorage() {
+  panel.storage?.close()
+  panel.storage = null
+}
+
 // leave takes all of the server off the screen, also out of the address.
 export function leave() {
   if (!panel) return
+  clearStorage()
   panel = null
   live.stop()
   for (const e of document.querySelectorAll('dialog')) e.remove()

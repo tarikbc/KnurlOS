@@ -15,12 +15,14 @@ import (
 	"github.com/tarikbc/KnurlOS/internal/judge"
 	"github.com/tarikbc/KnurlOS/internal/look"
 	"github.com/tarikbc/KnurlOS/internal/people"
+	"github.com/tarikbc/KnurlOS/internal/storage"
 	"github.com/tarikbc/KnurlOS/internal/unlock"
 	"github.com/tarikbc/KnurlOS/words"
 )
 
 // Source is where the facts about the server come from.
 type Source struct {
+	Storage func(context.Context, storage.Request) (storage.Result, error)
 	Events  func(context.Context, string) (look.Facts, error)
 	Unlock  func(context.Context) (unlock.Plan, error)
 	Open    func(context.Context, string, []byte, bool) (unlock.Progress, error)
@@ -33,6 +35,9 @@ type Source struct {
 // the gate, which has the network.
 func Sockets(helperPath, gatePath string) Source {
 	return Source{
+		Storage: func(ctx context.Context, in storage.Request) (storage.Result, error) {
+			return helper.AskStorage(ctx, helperPath, in)
+		},
 		Events: func(ctx context.Context, kind string) (look.Facts, error) {
 			return helper.AskEvents(ctx, helperPath, kind)
 		},

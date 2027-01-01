@@ -27,7 +27,7 @@ function draw(way = '', extra) {
   const view = history.state?.view
   stopRetry()
   isLost = false
-  if (state.person) return frame.enter(state.person, panel)
+  if (state.person) return frame.enter(state.person, panel, state.diskSetup)
   frame.leave()
   forgetValues()
   if (state.setup) {

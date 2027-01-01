@@ -7,7 +7,8 @@ self.addEventListener('install', event => event.waitUntil((async () => {
   // Omit credentials so the cached document has the public security policy.
   const page = await fetch('/', {cache: 'no-store', credentials: 'omit'})
   if (!page.ok || !(await page.clone().text()).includes(assets[0].substring(0, assets[0].lastIndexOf('/') + 1))) throw Error('version changed')
-  await cache.addAll(assets)
+  // Disk setup needs a live session. Load its code only when it opens.
+  await cache.addAll(assets.filter(name => !name.includes('/storage/')))
   await cache.put('/', page)
   await self.skipWaiting()
 })()))

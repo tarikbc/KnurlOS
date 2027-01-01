@@ -204,5 +204,6 @@ export function disksScreen(server, open, panel) {
     data.length > 0 && h('div', {class: 'columns', 'data-key': 'data'}, data.map(one)),
     locked.length > 0 && section(t('disks.locked'), list(locked.map(d => row({key: d.id, before: 'lock', title: d.name, text: size(d.size), value: t('disk.locked'), light: '', open: () => tap(d)})))),
     other.length > 0 && section(t('disks.other'), list(other)),
+    link(t('store.open'), () => open('server', 'storage')),
   ]
 }

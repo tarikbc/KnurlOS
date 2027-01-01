@@ -1,0 +1,10 @@
+[Unit]
+Description=KnurlOS reviewed storage jobs
+
+[Socket]
+ListenStream=/run/knurlos-storage.sock
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

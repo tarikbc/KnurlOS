@@ -25,6 +25,7 @@ import (
 	"github.com/tarikbc/KnurlOS/internal/helper"
 	"github.com/tarikbc/KnurlOS/internal/home"
 	"github.com/tarikbc/KnurlOS/internal/panel"
+	"github.com/tarikbc/KnurlOS/internal/storage"
 	"github.com/tarikbc/KnurlOS/internal/unit"
 	"github.com/tarikbc/KnurlOS/internal/welcome"
 	"github.com/tarikbc/KnurlOS/words"
@@ -72,6 +73,8 @@ func modes() []mode {
 				})
 			})
 		}},
+		{"storage", "run a reviewed disk operation (systemd starts this)", func(_, errs io.Writer) int { return serve(errs, helper.RunStorage) }},
+		{"volume-worker", "inspect a file system in a private mount namespace", func(_, _ io.Writer) int { return storage.RunVolumeWorker() }},
 		{"open", "open registered disks (systemd starts this)", func(_, errs io.Writer) int { return serve(errs, helper.RunOpener) }},
 		{"helper", "read the disks, the apps and the jobs (systemd starts this)", func(_, errs io.Writer) int {
 			return serve(errs, runHelper)
