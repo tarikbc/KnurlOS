@@ -130,13 +130,13 @@ I use one address for the panel and its passkeys. Each server owner chooses a na
 
 1. In **Server → Safe address**, enter a name such as `nas.example.net`. The name and its private IP address appear in public DNS.
 2. In Cloudflare, give the token **DNS Edit** and **Zone Read** for that zone only. The token can change all DNS records in that zone.
-3. Enter the token and your panel password in the panel. KnurlOS sets the main name and its `home.` name. It uses temporary TXT records for the certificate.
+3. Enter the token and your panel password in the panel. Review any existing records before you approve their replacement. KnurlOS sets the main name and its `home.` name. It uses temporary TXT records for the certificate.
 4. Open the safe address and sign in again. In **Server → You**, select **Put the panel on your phone**. Scan the code on a computer or follow the steps on your phone.
 5. Open the app from the Home Screen. Select **Add this device** and confirm your panel password. Your device can now ask for Face ID, a fingerprint or its own code.
 
 A certificate does not give you a route home. Away from home, the phone still needs a working private network. If the connection fails, the panel shows the last disk readings in gray with their age. Signing out clears them.
 
-To remove a passkey, open **Server → You** and select the device. Resetting the password with a server code removes all passkeys and ends the old sessions. To remove the DNS records, use **Stop using this address** before you revoke the Cloudflare token.
+To remove a passkey, open **Server → You** and select the device. Existing sessions stay open. Resetting the password with a server code removes all passkeys and ends the old sessions. To remove the DNS records, use **Stop using this address** before you revoke the Cloudflare token.
 
 <div align="center">
 <table>

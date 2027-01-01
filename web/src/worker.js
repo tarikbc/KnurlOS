@@ -21,7 +21,7 @@ self.addEventListener('fetch', event => {
   const r = event.request, url = new URL(r.url)
   if (r.method != 'GET' || url.origin != location.origin) return
   if (r.mode == 'navigate' && url.pathname == '/') {
-    event.respondWith(fetch(r).catch(() => caches.match('/', {cacheName: version})))
+    event.respondWith(fetch(r, {signal: AbortSignal.timeout(3000)}).catch(() => caches.match('/', {cacheName: version})))
   } else if (assets.includes(url.pathname) && !url.search) {
     event.respondWith(caches.match(r, {cacheName: version}).then(saved => saved || fetch(r)))
   }

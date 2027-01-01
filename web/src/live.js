@@ -53,8 +53,8 @@ export function ask(fresh) {
     }
     if (answer.ok) {
       server = answer.data
-      remember(server)
       server.now = moment(server.now)
+      remember(server)
       setClock(server.now)
       last = Date.now()
       mark = performance.now()

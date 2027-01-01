@@ -47,10 +47,10 @@ func (a *safeAddress) Set(_ context.Context, s address.Setting) error {
 	return nil
 }
 
-func (a *safeAddress) Again(_ context.Context, take bool) error {
+func (a *safeAddress) Again(_ context.Context, take string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.again = append(a.again, take)
+	a.again = append(a.again, take == "confirmed")
 	a.status.Problem, a.status.Next = "", time.Time{}
 	return a.err
 }
@@ -249,7 +249,11 @@ func TestAddressProblems(t *testing.T) {
 		{"token_wrong", "Cloudflare does not know this token.", "Use another token", nil},
 		{"token_weak", "It needs two: Zone Read and DNS Edit.", "Use another token", nil},
 		{"zone_missing", "This token is not for " + domain + ".", "Use another token", nil},
-		{"name_taken", "It points to old.example.org now.", "Point it to this server", func(s *address.Status) { s.To = "old.example.org" }},
+		{"name_taken", "It points to old.example.org now.", "Point it to this server", func(s *address.Status) {
+			s.To = "old.example.org"
+			s.Revision = "confirmed"
+			s.Conflicts = []string{"nas.example.net CNAME old.example.org", "home.nas.example.net A 203.0.113.17"}
+		}},
 		{"dns_refused", "Cloudflare said no: <b>Record quota", "Try again", func(s *address.Status) { s.Detail = "<b>Record quota" }},
 		{"no_internet", "The server tries again 11:24.", "Try again", func(s *address.Status) { s.Next = clock.Add(time.Hour) }},
 		{"acme_down", "Let's Encrypt does not answer.", "Try again", nil},
@@ -276,6 +280,10 @@ func TestAddressProblems(t *testing.T) {
 				d.see(c.says)
 			case "":
 			default:
+				if c.problem == "name_taken" {
+					d.see("nas.example.net CNAME old.example.org", "home.nas.example.net A 203.0.113.17")
+					d.fill("Password for the panel", "correct horse")
+				}
 				d.tap(c.key)
 				d.see("The server makes " + domain)
 				if got := s.address.tries(); !slices.Equal(got, []bool{c.problem == "name_taken"}) {
@@ -434,7 +442,12 @@ var addressScreens = []struct {
 		d.see("2 of 3")
 	}},
 	{"address-doing", "3 of 3", func(s *address.Status) { stopped("")(s); s.Step = "seen" }, nil},
-	{"address-stopped", "3 of 3", func(s *address.Status) { stopped("name_taken")(s); s.Step, s.To = "name", "old-server.example.org" }, nil},
+	{"address-stopped", "3 of 3", func(s *address.Status) {
+		stopped("name_taken")(s)
+		s.Step, s.To = "name", "old-server.example.org"
+		s.Revision = "confirmed"
+		s.Conflicts = []string{"nas.example.net CNAME old-server.example.org", "home.nas.example.net A 203.0.113.17"}
+	}, nil},
 	{"address-limit", "3 of 3", func(s *address.Status) { stopped("limit")(s); s.Step, s.Next = "proof", clock.Add(day) }, nil},
 	{"address-ready", "is ready", ready(domain), nil},
 	{"address-hidden", "rebind", ready("hidden.example.net"), nil},
@@ -444,4 +457,43 @@ var addressScreens = []struct {
 		d.tap("Stop using this address")
 		d.see("opens only at its old address")
 	}},
+}
+
+func TestAddressMissingCertificate(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	s.address.is(func(a *address.Status) { ready(domain)(a); a.Until = time.Time{}; a.Problem = "acme_down" })
+	d := s.home()
+	d.see("The safe address has no certificate")
+	d.notSee(allGood)
+	d.tap("Server")
+	d.open("Safe address")
+	d.see("Certificate unavailable")
+	d.notSee("1970")
+	d.notSee("Open the safe address")
+}
+
+func TestAddressHomeOnlyFallback(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	d := s.addressOf(func(a *address.Status) {
+		ready("away.example.net")(a)
+		a.Reach = "home"
+		a.Private = false
+		a.Network = ""
+	})
+	d.see("Open the home address")
+	d.notSee("Turn on")
+	if d.href("Open the home address") != strings.Replace(s.url, "localhost", "home.away.example.net", 1) {
+		t.Error("no working link")
+	}
+}
+
+func TestAddressCheckAfterNetworkChange(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	d := s.addressOf(ready(domain))
+	d.see(domain + " is ready.")
+	d.js(`const real=window.fetch; window.fetch=(url,...args)=>String(url).startsWith('https://') ? Promise.reject(Error('offline')) : real(url,...args);window.dispatchEvent(new Event('online'))`)
+	d.see("DNS rebind protection")
 }

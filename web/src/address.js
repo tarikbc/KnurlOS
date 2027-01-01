@@ -125,13 +125,15 @@ function progress(a) {
 function fix(a, panel) {
   const what = fixes[a.problem] ?? 'again'
   if (!what) return
-  const key = form(t(`address.fix.${what}`), [], async () => {
+  const fields = what == 'take' ? [h('p', {class: 'small'}, t('address.replace')),
+    list((a.conflicts ?? []).map(title => row({title}))), owner(panel), password()] : []
+  const key = form(t(`address.fix.${what}`), fields, async typed => {
     if (what == 'token') return turn(panel, {page: 'token', domain: a.domain, reach: a.reach})
-    const answer = await call('/api/address/again', {take: what == 'take'})
-    if (!answer.ok) return problem(answer)
+    const answer = await call('/api/address/again', what == 'take' ? {take: a.revision, password: typed.password} : {})
+    if (!answer.ok) return wrong(answer)
     await panel.ask(true)
   })
-  return h('div', {class: 'short', 'data-key': what}, key)
+  return h('div', {class: 'short', 'data-key': what + (a.revision ?? '')}, key)
 }
 
 const stops = panel => link(t('address.stop'), () => turn(panel, {page: 'stop'}))
@@ -158,15 +160,15 @@ async function finds(name, here) {
 // test says if this browser gets to the new address: "here" if it is there,
 // "good", "away" if only the address for home works, "hidden" if none works, or
 // "now" while it looks.
-function test({domain}, panel) {
+function test({domain, reach}, panel) {
   if ([domain, `home.${domain}`].includes(location.hostname)) return 'here'
-  if (panel.tested?.domain == domain) return panel.tested.says
-  const mine = panel.tested = {domain, says: 'now'}
+  if (panel.tested?.domain == domain && panel.tested.reach == reach) return panel.tested.says
+  const mine = panel.tested = {domain, reach, says: 'now'}
   // Only a page that came for this owner and this address may ask it.
   if (panel.allowed != domain) location.reload()
   else call('/api/address').then(async ({ok, data}) => {
     const [main, home] = ok ? await Promise.all([finds(domain, data.here), finds(`home.${domain}`, data.here)]) : []
-    mine.says = main ? 'good' : home ? 'away' : 'hidden'
+    mine.says = main ? 'good' : home ? (reach == 'private' ? 'away' : 'local') : 'hidden'
     if (!ok) panel.tested = null // the next answer of the server tries again
     panel.draw()
   })
@@ -175,12 +177,14 @@ function test({domain}, panel) {
 
 const testAgain = () => h('div', {class: 'keys short'}, h('button', {type: 'button', class: 'key', onclick: () => location.reload()}, t('key.test')))
 
+const homeLink = a => h('a', {class: 'key second', href: `https://home.${a.domain}${port}/`}, icon('open'), t('address.localLink'))
 const results = {
+  local: a => [lead('warn', t('address.localOnly')), h('div', {class: 'keys short'}, homeLink(a)), testAgain()],
   here: () => [],
   now: () => lead('warn wait', t('address.testing')),
   good: a => [lead('ok', t('address.ready', a)), h('div', {class: 'keys short'}, h('a', {class: 'key', href: `https://${a.domain}${port}/`}, icon('open'), t('address.move'))),
     h('p', {class: 'small gap'}, t('address.move.text'))],
-  away: a => [lead('warn', t('address.away', network(a))), h('p', {class: 'small gap'}, t('address.away.text', network(a))), testAgain()],
+  away: a => [lead('warn', t('address.away', network(a))), h('p', {class: 'small gap'}, t('address.away.text', network(a))), h('div', {class: 'keys short'}, homeLink(a)), testAgain()],
   hidden: a => [lead('warn', t('address.hidden.lead')),
     h('ol', {class: 'how'}, [a.reach == 'private' && 'network', 1, 2, 3].filter(Boolean).map(n => h('li', {}, t(`address.hidden.${n}`, network(a))))), testAgain()],
 }
@@ -192,8 +196,9 @@ function works(a, panel, server) {
   return [h('div', {'data-key': says}, more, results[says](a)), list(
     row({before: 'shield', title: a.domain, text: t(`address.reach.${a.reach}`), strong: true, ...(good && {value: t('address.good'), light: 'ok'})}),
     a.reach == 'private' && row({before: 'home', title: `home.${a.domain}`, text: t('address.home.row', network(a))}),
+    !moment(a.until) ? row({before: 'clock', title: t('address.noCert'), text: a.problem && why(a)}) :
     row({before: 'clock', title: t('address.until'), text: a.problem ? t('address.ends.text', {why: why(a)}) : t('address.until.text'), value: on(moment(a.until)), strong: true})),
-  a.problem && fix(a, panel), stops(panel)]
+  a.lost == 'name_taken' ? fix({...a, problem: a.lost}, panel) : a.problem && fix(a, panel), stops(panel)]
 }
 
 export function addressScreen(server, panel) {

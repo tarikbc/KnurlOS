@@ -57,7 +57,7 @@ var Keys = []string{
 	"raid.copying", "storage.faults", "disk.old", "disk.hot", "memory.full",
 	"apps.off", "app.failing", "app.stopped", "app.sick",
 	"job.failed", "job.skipped", "job.late", "job.stopped", "service.failed",
-	"address.unreachable", "address.ended", "address.ends",
+	"address.unreachable", "address.missing", "address.ended", "address.ends",
 }
 
 const (

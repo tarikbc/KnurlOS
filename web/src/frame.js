@@ -90,7 +90,7 @@ function draw(way = '') {
   if (!panel) return
   const state = live.now(), place = where(), stale = ['wait', 'blind'].includes(state.mode)
   // This page may ask the safe address that the server had when the page came.
-  if (state.server) phone(panel, state.server.address)
+  if (state.server) phone(panel, state.server.address, state.server.now)
   if (state.server) panel.allowed ??= panel.cameIn && state.server.address?.domain || ''
   if (place.part != 'address' && !panel.turn?.domain) panel.turn = null
   const [name, inside] = content(state, place), old = screen.firstElementChild, focus = document.activeElement, first = !frame.isConnected
@@ -157,4 +157,12 @@ export function leave() {
   history.replaceState(null, '', location.pathname)
 }
 
+function checkNetwork() {
+  if (!panel?.tested) return
+  panel.tested = null
+  if (!document.hidden) draw()
+}
+addEventListener('online', checkNetwork)
+navigator.connection?.addEventListener('change', checkNetwork)
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkNetwork() })
 wide.addEventListener('change', () => draw())

@@ -92,7 +92,7 @@ const MORE={
  keys:()=>info('Sign in without the password','Your passkeys belong to nas.example.net.',list(
   row('Computer','This device','',{i:'mac'}),
   S.removedKey?row('Add this device','Use your face, your finger or the code of the device','',{i:'plus',a:'data-a="addKey"'}):row('iPhone','Last used yesterday','',{i:'phone',a:'data-a="removeKey"'}))),
- removeKey:()=>info('iPhone','After this, the device needs your password again.','',`<div class="keys"><button class="key alt" data-a="forgetKey">Remove this device</button></div>`),
+ removeKey:()=>info('iPhone','This stops new sign-ins with this passkey. Existing sessions stay open.','',`<div class="keys"><button class="key alt" data-a="forgetKey">Remove this device</button></div>`),
  forgetKey(){S.removedKey=true;MORE.keys()},
  addKey:()=>info('Add this device','The panel asks for your password before it adds a passkey. This example skips that step.','',`<div class="keys"><button class="key" data-a="saveKey">Add this device</button></div>`),
  saveKey(){S.removedKey=false;MORE.keys()},

@@ -67,6 +67,7 @@ type site struct {
 	limit   *people.Limiter
 	later   atomic.Int64 // seconds that the clock of the limiter is ahead
 	updated atomic.Bool
+	hang    atomic.Bool
 	setups  atomic.Int64 // requests for a new owner
 	looks   atomic.Int64 // questions about the server
 	server  *http.Server
@@ -130,6 +131,10 @@ func (s *site) startPanel() {
 	}
 	h := panel.Handler(s.store, s.limit, panel.Source{Look: s.look, Log: s.log, Address: s.address}, web.Files())
 	s.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.hang.Load() {
+			<-r.Context().Done()
+			return
+		}
 		if r.URL.Path == "/" && s.updated.Load() {
 			w.Header().Set("Content-Type", "text/html")
 			fmt.Fprint(w, "<p>New version</p>")

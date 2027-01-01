@@ -8,8 +8,8 @@ import {h, t} from './ui.js'
 const platform = /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform == 'MacIntel' && navigator.maxTouchPoints > 1 ? 'iphone'
   : /Android/.test(navigator.userAgent) ? 'android' : ''
 const canUse = () => window.PublicKeyCredential && window.AuthenticatorAttestationResponse?.prototype.getPublicKey
-const ready = a => a?.step == 'done' && a.domain
-const here = a => ready(a) && [a.domain, 'home.' + a.domain].includes(location.hostname)
+const ready = (a, now) => a?.step == 'done' && Date.parse(a.until) > now && a.domain
+const here = (a, now) => ready(a, now) && [a.domain, 'home.' + a.domain].includes(location.hostname)
 
 // These hints are not proof. The server always checks the signature.
 function keep(name, value) {
@@ -35,7 +35,7 @@ export function lastValues() {
 // Only keep the data for the grey disk plate. No sessions, logs, app names,
 // serial numbers or keys. Never give this snapshot to the live screens.
 export function remember(server) {
-  if (!here(server.address)) return forgetValues()
+  if (!here(server.address, server.now)) return forgetValues()
   const {disks, storages, health} = server.facts
   const values = disks.values ?? [], index = id => values.findIndex(d => d.id == id)
   const facts = {
@@ -45,6 +45,15 @@ export function remember(server) {
     health: {problem: health.problem, values: values.map(d => health.values?.[d.id])},
   }
   const findings = server.findings.filter(f => f.key == 'unseen').map(f => ({key: f.key, values: {what: f.values.what.split(',').map(w => w.split(':')[0]).join(',')}}))
+  for (const f of server.findings) {
+    if (f.key == 'disk.gone') {
+      const about = 'disk:missing-' + findings.length
+      findings.push({key: f.key, about, light: f.light, values: {disk: f.values.disk, size: f.values.size}})
+    } else if (f.about?.startsWith('disk:')) {
+      const id = index(f.about.slice(5))
+      if (id >= 0) findings.push({key: f.key, about: 'disk:' + id, light: f.light})
+    }
+  }
   keep('last', JSON.stringify({time: Date.now(), server: {facts, findings}}))
 }
 
@@ -56,11 +65,11 @@ async function devices(panel) {
   panel.draw()
 }
 
-export function phone(panel, address) {
-  if (panel.domain === (address?.domain ?? '') && panel.ready === !!ready(address)) return
+export function phone(panel, address, now) {
+  if (panel.domain === (address?.domain ?? '') && panel.ready === !!ready(address, now)) return
   panel.domain = address?.domain ?? ''
-  panel.ready = !!ready(address)
-  panel.safe = here(address)
+  panel.ready = !!ready(address, now)
+  panel.safe = here(address, now)
   panel.canAdd = panel.safe && canUse()
   panel.offer = panel.canAdd && !kept('offered') && !thisDevice()
   if (panel.safe && navigator.serviceWorker) navigator.serviceWorker.register('/worker.js').catch(() => {
