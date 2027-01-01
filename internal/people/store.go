@@ -81,6 +81,17 @@ ALTER TABLE known DROP COLUMN spare;
 ALTER TABLE known ADD COLUMN failing INTEGER NOT NULL DEFAULT 0; -- what the disk said the last time
 ALTER TABLE known ADD COLUMN bad     INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE known ADD COLUMN read    INTEGER NOT NULL DEFAULT 0; -- when it said this, 0 for never
+`, `
+CREATE TABLE passkey (
+ id BLOB PRIMARY KEY,
+ person INTEGER NOT NULL REFERENCES person ON DELETE CASCADE,
+ domain TEXT NOT NULL,
+ key BLOB NOT NULL,
+ count INTEGER NOT NULL,
+ name TEXT NOT NULL,
+ created INTEGER NOT NULL,
+ used INTEGER
+) STRICT;
 `}
 
 // Open opens the file, and makes it if it does not exist.

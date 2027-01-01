@@ -1,5 +1,6 @@
 // The answers of the server. The page asks every 10 seconds, only while somebody
 // looks at it. Each answer also proves that the server lives.
+import {remember} from './phone.js'
 import {call} from './api.js'
 import {lost} from './form.js'
 import {moment, setClock} from './format.js'
@@ -52,6 +53,7 @@ export function ask(fresh) {
     }
     if (answer.ok) {
       server = answer.data
+      remember(server)
       server.now = moment(server.now)
       setClock(server.now)
       last = Date.now()

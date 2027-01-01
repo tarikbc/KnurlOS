@@ -182,6 +182,9 @@ func (s *Store) ResetOwner(ctx context.Context, code, password string) (Person, 
 		if err != nil {
 			return err
 		}
+		if _, err = tx.ExecContext(ctx, "DELETE FROM passkey WHERE person = ?", p.ID); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, "DELETE FROM session WHERE person = ?", p.ID)
 		return err
 	})

@@ -402,3 +402,14 @@ input:focus-visible + .tick { outline: 2px solid var(--ink); outline-offset: 3px
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after, ::backdrop { animation: none !important; transition-duration: .01ms !important }
 }
+
+/* The phone and the sign-in offer */
+.offer .pair { justify-content: flex-start; gap: 22px; margin: 4px 0 -8px }
+.offer .link { margin: 0; color: var(--ink) }
+.offer .quiet { color: var(--ink-2) }
+.offer { max-width: 560px }
+.offer > span { flex: 1 }
+.scan { display: grid; justify-items: center; gap: 12px; margin: 20px 0 6px; text-align: center }
+.qr { width: 176px; height: 176px; border-radius: var(--plate); background: #fff; box-shadow: 0 0 0 1px var(--groove) }
+.scan p { overflow-wrap: anywhere }
+.home > .offer { grid-column: 1 / -1; margin: 1rem 0 }

@@ -38,7 +38,7 @@ func main() {
 var notForTheBrowser = []string{"cli.", "welcome."}
 
 // small are the files that get smaller. The typeface is compressed already.
-var small = []string{".html", ".js", ".css", ".svg", ".txt"}
+var small = []string{".html", ".js", ".css", ".svg", ".txt", ".webmanifest"}
 
 func build(src string, texts []byte, dist string) (version string, err error) {
 	var all map[string]string
@@ -82,6 +82,23 @@ func build(src string, texts []byte, dist string) (version string, err error) {
 		return "", err
 	}
 	delete(files, "index.html")
+	if worker, ok := files["worker.js"]; ok {
+		delete(files, "worker.js")
+		var assets []string
+		for _, name := range names {
+			if _, ok := files[name]; ok {
+				assets = append(assets, "/a/"+version+"/"+name)
+			}
+		}
+		encoded, err := json.Marshal(assets)
+		if err != nil {
+			return "", err
+		}
+		worker = bytes.ReplaceAll(worker, []byte("{{assets}}"), encoded)
+		if err := put(filepath.Join(dist, "worker.js"), worker); err != nil {
+			return "", err
+		}
+	}
 	if err := os.RemoveAll(filepath.Join(dist, "a")); err != nil {
 		return "", err
 	}

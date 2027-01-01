@@ -28,18 +28,20 @@ func Files() fs.FS {
 
 // A small Debian has no list of file types, so this is our own.
 var types = map[string]string{
-	".html":  "text/html; charset=utf-8",
-	".js":    "text/javascript; charset=utf-8",
-	".css":   "text/css; charset=utf-8",
-	".svg":   "image/svg+xml",
-	".txt":   "text/plain; charset=utf-8",
-	".woff2": "font/woff2",
+	".html":        "text/html; charset=utf-8",
+	".js":          "text/javascript; charset=utf-8",
+	".css":         "text/css; charset=utf-8",
+	".png":         "image/png",
+	".webmanifest": "application/manifest+json",
+	".svg":         "image/svg+xml",
+	".txt":         "text/plain; charset=utf-8",
+	".woff2":       "font/woff2",
 }
 
 const (
 	// Only our own files run. This also stops a script that somebody puts into a name.
 	security = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; " +
-		ownAddress + "; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		ownAddress + "; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 	ownAddress = "connect-src 'self'"
 	forever    = "public, max-age=31536000, immutable" // each version has its own folder
 
@@ -102,7 +104,9 @@ func Handler(files fs.FS, also func(*http.Request) []string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if r.URL.Path != "/" {
+		if r.URL.Path == "/worker.js" {
+			h.Set("Cache-Control", "no-cache")
+		} else if r.URL.Path != "/" {
 			h.Set("Cache-Control", forever)
 		} else {
 			h.Set("Cache-Control", "no-cache")

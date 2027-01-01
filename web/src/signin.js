@@ -1,5 +1,6 @@
 // Sign-in, and the way back after a forgotten password. Before the sign-in
 // nothing here tells something about the server.
+import {available, thisDevice, signIn} from './phone.js'
 import {call} from './api.js'
 import {back, codeField, field, form, link, note, passwordField, problem} from './form.js'
 import {buzz, h, led, mark, opens, rattles, show, t, wait} from './ui.js'
@@ -14,6 +15,22 @@ async function enter(panel, screw, state) {
 
 export function signInScreen(panel, way, notice) {
   const top = mark()
+  const password = () => passwordScreen(panel, 'backward', notice, device)
+  const device = event => {
+    const body = form(t('face.key'), [], () => signIn(state => enter(panel, top, state)), [link(t('face.password'), password)])
+    show({top, title: t('signin.title'), body}, way)
+    if (event) body.requestSubmit()
+  }
+  const active = passwordScreen(panel, way, notice)
+  available().then(ok => {
+    if (!ok || !active.isConnected) return
+    if (thisDevice() && !notice && !active.querySelector('input').value) device()
+    else active.append(link(t('face.key'), device))
+  })
+}
+
+function passwordScreen(panel, way, notice, device) {
+  const top = mark()
   const send = async ({name, password}) => {
     if (!name) return {field: 'name', text: t('setup.you.noname')}
     if (!password) return {field: 'password', text: t('signin.nopassword')}
@@ -27,7 +44,9 @@ export function signInScreen(panel, way, notice) {
     passwordField('password', t('signin.password'), 'current-password'),
   ], send, [link(t('signin.forgot'), () => panel.open('forgot'))])
   const extra = notice && h('p', {class: 'notice', role: 'status'}, led('warn'), h('span', {}, notice))
+  if (device) body.append(link(t('face.key'), device))
   show({top, title: t('signin.title'), extra, body}, way)
+  return body
 }
 
 export function forgotScreen(panel, way) {

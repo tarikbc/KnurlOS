@@ -217,7 +217,7 @@ func TestForgottenPassword(t *testing.T) {
 	d := s.device()
 	d.see("I forgot the password")
 	d.tap("I forgot the password")
-	d.see("Get back in", "sudo knurlos code", "This signs out all your devices.")
+	d.see("Get back in", "sudo knurlos code", "This signs out all your devices.", "removes your passkeys")
 	d.tap("Back")
 	d.see("I forgot the password")
 	d.tap("I forgot the password")
@@ -491,6 +491,12 @@ func TestSizes(t *testing.T) {
 		name string
 		open func(t *testing.T) *device
 	}{
+		{"phone-face", func(t *testing.T) *device { return phoneView(t, "face") }},
+		{"phone-remove", func(t *testing.T) *device { return phoneView(t, "remove") }},
+		{"phone-offer", func(t *testing.T) *device { return phoneView(t, "offer") }},
+		{"phone-add", func(t *testing.T) *device { return phoneView(t, "add") }},
+		{"phone-account", func(t *testing.T) *device { return phoneView(t, "account") }},
+		{"phone-qr", func(t *testing.T) *device { return phoneView(t, "qr") }},
 		{"setup-code", func(t *testing.T) *device {
 			s := newSite(t)
 			code := s.code()

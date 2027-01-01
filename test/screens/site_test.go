@@ -63,15 +63,16 @@ type site struct {
 	url      string
 	stopGate func()
 
-	socket string
-	limit  *people.Limiter
-	later  atomic.Int64 // seconds that the clock of the limiter is ahead
-	setups atomic.Int64 // requests for a new owner
-	looks  atomic.Int64 // questions about the server
-	server *http.Server
-	facts  atomic.Pointer[look.Facts]
-	lines  sync.Map     // the last lines, by "app:" or "job:" and the ID
-	slow   atomic.Int64 // milliseconds that the helper needs
+	socket  string
+	limit   *people.Limiter
+	later   atomic.Int64 // seconds that the clock of the limiter is ahead
+	updated atomic.Bool
+	setups  atomic.Int64 // requests for a new owner
+	looks   atomic.Int64 // questions about the server
+	server  *http.Server
+	facts   atomic.Pointer[look.Facts]
+	lines   sync.Map     // the last lines, by "app:" or "job:" and the ID
+	slow    atomic.Int64 // milliseconds that the helper needs
 
 	address *safeAddress
 }
@@ -129,6 +130,11 @@ func (s *site) startPanel() {
 	}
 	h := panel.Handler(s.store, s.limit, panel.Source{Look: s.look, Log: s.log, Address: s.address}, web.Files())
 	s.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" && s.updated.Load() {
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, "<p>New version</p>")
+			return
+		}
 		if r.URL.Path == "/api/setup" {
 			s.setups.Add(1)
 		}

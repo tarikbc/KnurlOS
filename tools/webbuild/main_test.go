@@ -128,3 +128,18 @@ func TestUnknownWordStopsTheBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWorkerKnowsTheFilesOfThisVersion(t *testing.T) {
+	files := page()
+	files["worker.js"] = "const assets = {{assets}}"
+	v, dist := made(t, files, someWords)
+	code := read(t, dist, "worker.js")
+	for _, name := range []string{"app.js", "words.js", "fonts/a.woff2"} {
+		if !strings.Contains(code, "/a/"+v+"/"+name) {
+			t.Error(name, code)
+		}
+	}
+	if strings.Contains(code, "worker.js") || strings.Contains(code, "/api/") {
+		t.Fatal(code)
+	}
+}

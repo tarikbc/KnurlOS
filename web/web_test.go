@@ -127,7 +127,7 @@ func TestOldVersionLoadsThePageAgain(t *testing.T) {
 
 func TestSecurityHeaders(t *testing.T) {
 	w := ask(Handler(site(), nil), "GET", "/")
-	want := "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	want := "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 	if got := w.Header().Get("Content-Security-Policy"); got != want {
 		t.Errorf("%q", got)
 	}
@@ -259,7 +259,7 @@ func TestPageAsksForAllScripts(t *testing.T) {
 		t.Fatal(scripts, err)
 	}
 	for _, path := range append(scripts, "src/words.js") {
-		if name := filepath.Base(path); name != "app.js" && !strings.Contains(string(page), `<link rel="modulepreload" href="/a/{{v}}/`+name+`">`) {
+		if name := filepath.Base(path); name != "app.js" && name != "worker.js" && !strings.Contains(string(page), `<link rel="modulepreload" href="/a/{{v}}/`+name+`">`) {
 			t.Errorf("index.html does not ask for %s", name)
 		}
 	}

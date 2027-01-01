@@ -1,4 +1,7 @@
 // The start of the panel. It asks the server who is there and shows the screen for it.
+import {forgetValues, lastValues} from './phone.js'
+import {lostScreen as offline} from './home.js'
+import {h} from './ui.js'
 import {call} from './api.js'
 import {lost, problem} from './form.js'
 import * as frame from './frame.js'
@@ -19,6 +22,7 @@ function draw(way = '', extra) {
   isLost = false
   if (state.person) return frame.enter(state.person, panel)
   frame.leave()
+  forgetValues()
   if (state.setup) {
     if (view == 'you' && panel.code) youScreen(panel, way)
     else codeScreen(panel, way, extra)
@@ -69,7 +73,12 @@ const panel = {
   // fail shows that there is no answer, in place of a screen that may be wrong now.
   fail(answer) {
     const why = lost(answer) ?? {title: t('gate.down.title'), lead: problem(answer).text ?? t('error.other')}
-    lostScreen(panel, why, isLost)
+    const saved = !answer.status && lastValues()
+    if (saved) {
+      const page = offline({...saved, why}, async () => { await panel.refresh(); return !isLost })
+      document.querySelector('#app').replaceChildren(h('main', {class: 'screen at-home'}, page))
+      document.title = why.title + ' | KnurlOS'
+    } else lostScreen(panel, why, isLost)
     isLost = true
   },
 
