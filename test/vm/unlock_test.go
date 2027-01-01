@@ -257,9 +257,12 @@ func TestUnlockInterrupted(t *testing.T) {
   systemctl daemon-reload; systemctl show knurlos-open.service -p BindReadOnlyPaths | grep -q test-bin'`, boundary))
 		l.request(l.waitOpen("closed"), diskKey, "passphrase")
 		l.must("for i in $(seq 1 200); do test -e /run/paused && exit 0; sleep .05; done; exit 1")
+		// Crash the opener first. Stopping the entire unit can terminate the
+		// child first and start a normal rollback before the opener exits.
+		l.must("sudo systemctl kill --kill-whom=main --signal=KILL knurlos-open.service")
 		l.must("sudo systemctl stop knurlos-open.service && sudo rm /run/systemd/system/knurlos-open.service.d/test.conf && sudo systemctl daemon-reload")
 		p := l.waitOpen("resume")
-		if p.Mounted != (boundary == "systemctl") || l.dataTargetActive() {
+		if p.Operation.Problem != "interrupted" || p.Mounted != (boundary == "systemctl") || l.dataTargetActive() {
 			t.Fatal("unsafe intermediate state", p)
 		}
 		l.phone.want("POST", "/api/unlock", map[string]string{"revision": p.Revision, "kind": "resume"}, 202, `"id"`)
