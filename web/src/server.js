@@ -1,4 +1,5 @@
-// Server: the disks, the jobs, and you.
+// Server: the disks, the jobs, the safe address, and you.
+import {addressBack, addressLine, addressScreen} from './address.js'
 import {copies, dataStorages, disksScreen, healthy} from './disks.js'
 import {blind, faults, headline} from './findings.js'
 import {back, form} from './form.js'
@@ -6,7 +7,7 @@ import {allWorked, jobsScreen} from './jobs.js'
 import {icon, list, row, title} from './parts.js'
 import {h, led, t} from './ui.js'
 
-const icons = {disks: 'disk', jobs: 'clock', you: 'person'}
+const icons = {disks: 'disk', jobs: 'clock', address: 'shield', you: 'person'}
 export const parts = Object.keys(icons)
 
 // says: one fault has its own words, more are counted.
@@ -28,6 +29,7 @@ function line(server, part, person) {
   const all = faults(server, part), {jobs} = server.facts
   if (part == 'you') return {text: person.name}
   if (all.length) return {text: says(all), light: all[0].light}
+  if (part == 'address') return addressLine(server.address)
   const n = jobs.values?.length ?? 0, proven = good[part].is(server) ? {value: good[part].value, light: 'ok'} : {}
   if (part == 'jobs') return {text: n ? t('jobs.n', {n}) : jobs.problem == 'reading' ? t('disk.reading') : t('jobs.none.short'), ...proven}
   return {text: !blind(server, 'disks') && dataStorages(server).map(s => copies(server, s))[0], ...proven}
@@ -40,9 +42,15 @@ function youScreen({person, signOut}) {
 }
 
 export function serverScreen(server, open, wide, part, panel) {
-  const names = {disks: t('server.disks'), jobs: t('server.jobs'), you: t('server.you')}
-  const inside = p => h('div', {class: 'inner', 'data-key': p}, !wide && back(() => panel.close()), title(names[p], ...lead(server, p)),
-    p == 'disks' ? disksScreen(server, open, panel) : p == 'jobs' ? jobsScreen(server, open) : youScreen(panel))
+  const names = {disks: t('server.disks'), jobs: t('server.jobs'), address: t('server.address'), you: t('server.you')}
+  const screens = {
+    disks: () => disksScreen(server, open, panel), jobs: () => jobsScreen(server, open),
+    address: () => addressScreen(server, panel), you: () => youScreen(panel),
+  }
+  const inside = p => {
+    const inner = p == 'address' && addressBack(server.address, panel)
+    return h('div', {class: 'inner', 'data-key': p}, inner ? back(inner) : !wide && back(() => panel.close()), title(names[p], ...lead(server, p)), screens[p]())
+  }
   if (wide) {
     const now = part ?? 'disks'
     return h('div', {class: 'split'},

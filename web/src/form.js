@@ -41,6 +41,10 @@ export const back = onclick => h('button', {type: 'button', class: 'link back', 
 
 const problems = {
   helper_down: {text: t('error.helper_down')},
+  gate_down: {text: t('error.gate_down')},
+  domain_wrong: {field: 'domain', text: t('address.domain.wrong')},
+  token_form: {field: 'token', text: t('address.token.wrong')},
+  no_network: {text: t('address.reach.gone')},
   signin_wrong: {field: 'password', text: t('signin.wrong')},
   code_dead: {field: 'code', text: t('setup.code.dead')},
   name_missing: {field: 'name', text: t('setup.you.noname')},
@@ -52,7 +56,7 @@ const problems = {
 // lost tells why there is no answer from the panel, or nothing if there is one.
 export function lost({status, data}) {
   if (status == 0) return {title: t('offline.title'), lead: t('offline.lead')}
-  if (status >= 502 && data.error != 'helper_down') return {title: t('gate.down.title'), lead: t('gate.down.lead')}
+  if (status >= 502 && !['helper_down', 'gate_down'].includes(data.error)) return {title: t('gate.down.title'), lead: t('gate.down.lead')}
 }
 
 // problem gives the words for an answer that is not good, and the field to go to.
@@ -128,6 +132,7 @@ export function form(key, parts, send, below = []) {
     clear()
     const typed = {}
     for (const input of e.querySelectorAll('input')) {
+      if (input.type == 'radio' && !input.checked) continue
       typed[input.name] = input.type == 'password' || input.hide ? input.value : input.value.trim()
       input.hide?.() // so that the browser knows it as a password when it offers to keep it
     }

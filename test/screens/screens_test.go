@@ -600,6 +600,23 @@ func TestSizes(t *testing.T) {
 			return d
 		}})
 	}
+	for _, c := range addressScreens {
+		screens = append(screens, struct {
+			name string
+			open func(t *testing.T) *device
+		}{c.name, func(t *testing.T) *device {
+			s := newSite(t)
+			s.address.is(c.status)
+			d := s.home()
+			d.see("Home Apps Server")
+			d.js(`location.hash = "server/address"`)
+			d.see(c.see)
+			if c.then != nil {
+				c.then(d)
+			}
+			return d
+		}})
+	}
 	pictures := os.Getenv("PICTURES") // a folder, to look at the screens
 	for _, screen := range screens {
 		t.Run(screen.name, func(t *testing.T) {

@@ -14,10 +14,12 @@ const forms = {
   next: v => at(moment(v)),
 }
 
-// why is a problem of the safe address. Its words can have the other values.
+// why gives the words for a problem of the safe address.
+export const why = a => t(`address.${a.problem}`, {...a, next: at(moment(a.next))})
+
 function say(f, part, now) {
   const values = Object.fromEntries(Object.entries(f.values).map(([k, v]) => [k, forms[k] ? forms[k](v, now) : v]))
-  if (values.why) values.why = t(`address.${values.why}`, values)
+  if (values.why) values.why = why({...f.values, problem: values.why})
   return t(`${f.key}.${part}`, values)
 }
 
@@ -37,11 +39,11 @@ const unseen = server => server.findings.filter(f => f.key == 'unseen').flatMap(
 // blind says that the values of a group are old or missing, so nobody may see them as true.
 export const blind = (server, group) => unseen(server).includes(group)
 
-const parts = {disks: {about: ['disk', 'storage'], what: ['disks', 'health', 'healths', 'storage']}, jobs: {about: ['job'], what: ['jobs', 'job']}}
+const parts = {disks: {about: ['disk', 'storage'], what: ['disks', 'health', 'healths', 'storage']}, jobs: {about: ['job'], what: ['jobs', 'job']}, address: {about: [], what: ['address']}}
 
 // faults gives the findings for one part of the server.
 export const faults = (server, part) => server.findings.filter(f => parts[part]?.about.includes(f.about.split(':')[0]) ||
-  part == 'disks' && f.key.startsWith('storage.') || f.key == 'unseen' && parts[part]?.what.some(w => unseen(server).includes(w)))
+  f.key.startsWith({disks: 'storage.', address: 'address.'}[part]) || f.key == 'unseen' && parts[part]?.what.some(w => unseen(server).includes(w)))
 
 /* ---------- The next step ---------- */
 
@@ -52,6 +54,7 @@ function place({key, about, values}) {
   if (kind == 'job') return ['server', 'jobs', id]
   if (kind == 'disk') return ['server', 'disks', id]
   if (kind == 'storage' || key.startsWith('storage.')) return ['server', 'disks']
+  if (key.startsWith('address.')) return ['server', 'address']
   if (key == 'service.failed') return ['home', 'service', values.service]
   if (key == 'apps.off' || key == 'memory.full') return ['apps']
 }

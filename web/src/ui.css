@@ -298,6 +298,7 @@ button.row:active::after { opacity: .08 }
 .front { --at: 0; position: sticky; bottom: 0; z-index: 5; order: 2; padding: 10px var(--gutter) calc(10px + env(safe-area-inset-bottom)); background: var(--shelf) }
 .front::before { content: ""; position: absolute; left: 0; right: 0; top: -26px; height: 26px; background: linear-gradient(transparent, var(--shelf)); pointer-events: none }
 .frame { display: flex; flex-direction: column; min-height: 100dvh }
+@media (max-width: 859px) { :root:has(.frame) { scroll-padding-bottom: 112px } } /* the keyboard must not stop at a key behind the main switch */
 .frame .screen { flex: 1 }
 .brand { display: none }
 .switch { --d: 48px; display: flex; position: relative; max-width: 470px; margin: 0 auto }
@@ -318,6 +319,21 @@ button.row:active::after { opacity: .08 }
 .columns .pair { margin-bottom: 6px }
 .how { margin-top: 14px; padding-left: 22px; list-style: decimal; max-width: 50ch }
 .how li { padding: 3px 0 3px 4px }
+.form .ask { margin-top: 22px }
+.form .small + .small { margin-top: 8px }
+.form .small + .field { margin-top: 24px }
+.choice { display: flex; align-items: center; gap: 14px; min-height: 60px; cursor: pointer; position: relative }
+.choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit }
+.tick { flex: none; position: relative; width: 26px; height: 26px; border-radius: 50%; background: var(--black-in); box-shadow: inset 0 1.5px 2px #000, var(--slot-edge) }
+.tick::before { content: ""; position: absolute; inset: 3.5px; border-radius: 50%; background: conic-gradient(from 40deg, #f6f8f8, #9ba2a6, #f1f3f3, #8c9397, #f6f8f8); transform: rotate(-140deg) scale(.2); opacity: 0; transition: transform .34s var(--settle), opacity .1s }
+input:checked + .tick::before { transform: none; opacity: 1 }
+input:focus-visible + .tick { outline: 2px solid var(--ink); outline-offset: 3px }
+.doing { margin-top: 14px }
+.doing .row { min-height: 52px }
+.doing .later .words { color: var(--ink-2); font-weight: 400 }
+.inner .steps { margin-bottom: 18px }
+.inner .head + div > .steps { margin-top: 12px }
+.inner .lead + .list, .inner div + .list { margin-top: 14px }
 
 @media (hover: hover) {
   .bay:hover::after { opacity: .035 }

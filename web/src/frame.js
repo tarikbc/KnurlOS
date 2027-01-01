@@ -1,6 +1,7 @@
 // The frame around the server: the main switch, the screen for the place in the
 // address, and its tray. The address keeps the place, so a reload and the back
 // key work: #apps/immich, #server/jobs/backup.service, #home/disk/<id>.
+import {working} from './address.js'
 import {appDetails, appsScreen} from './apps.js'
 import {diskDetails} from './disks.js'
 import {ago} from './format.js'
@@ -30,7 +31,7 @@ function where(address = location.hash.slice(1).split('/')) {
     [tab, a, b] = address.map(decodeURIComponent)
   } catch { /* somebody typed an address that is none */ }
   if (tab == 'apps') return {tab, tray: a && (b ? ['machine', b] : ['app', a])}
-  if (tab == 'server' && parts.includes(a)) return {tab, part: a, tray: b && a != 'you' && [a == 'jobs' ? 'job' : 'disk', b]}
+  if (tab == 'server' && parts.includes(a)) return {tab, part: a, tray: b && {jobs: ['job', b], disks: ['disk', b]}[a]}
   if (tab == 'server') return {tab}
   return {tab: 'home', tray: b && Object.hasOwn(details, a) && [a, b]}
 }
@@ -82,9 +83,13 @@ function content(state, place) {
 function draw(way = '') {
   if (!panel) return
   const state = live.now(), place = where(), stale = ['wait', 'blind'].includes(state.mode)
+  // This page may ask the safe address that the server had when the page came.
+  if (state.server) panel.allowed ??= panel.cameIn && state.server.address?.domain || ''
+  if (place.part != 'address' && !panel.turn?.domain) panel.turn = null
   const [name, inside] = content(state, place), old = screen.firstElementChild, focus = document.activeElement, first = !frame.isConnected
   const body = h('div', {class: `body ${way}`, 'data-key': `${name} ${wide.matches}`}, inside)
   mode = state.mode
+  live.often(place.part == 'address' && working(state.server?.address))
   if (old?.dataset.key == body.dataset.key) {
     body.className = old.className // so that it does not come in again
     morph(old, body)
@@ -126,7 +131,7 @@ function tick() {
 // signOut, and out for a session that ended.
 export function enter(person, does) {
   if (panel) return draw('backward')
-  panel = {...does, person, ask: live.ask, close}
+  panel = {...does, person, ask: live.ask, close, draw}
   live.start({draw: () => draw(), tick, out: does.out})
   setTimeout(() => panel && !frame.isConnected && draw(), 300) // a fast answer comes first
 }

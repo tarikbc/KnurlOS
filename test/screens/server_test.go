@@ -407,7 +407,7 @@ func TestAddressWithDetails(t *testing.T) {
 		case "#apps/none":
 			d.see("It is not on this server any more.")
 		case "#server/what":
-			d.see("Disks", "Jobs", "You")
+			d.see("Disks", "Jobs", "Safe address", "You")
 		default:
 			d.see(allGood)
 		}

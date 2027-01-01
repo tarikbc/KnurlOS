@@ -110,7 +110,9 @@ export function steps(n, all) {
   travelled = n / all
   draw(from)
   requestAnimationFrame(() => spring({from, to: n / all, k: 90, on: draw}))
-  return h('div', {class: 'steps'}, slot, h('span', {class: 'small'}, t('setup.step', {n, all})))
+  const e = h('div', {class: 'steps'}, slot, h('span', {class: 'small'}, t('setup.step', {n, all})))
+  e.take = () => {} // a new answer of the server does not stop the screw
+  return e
 }
 
 /* ---------- A screen ---------- */
