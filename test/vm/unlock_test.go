@@ -231,4 +231,42 @@ func TestUnlockSecondMemberRefuses(t *testing.T) {
 	l.must("test ! -b /dev/mapper/knurl-1 && test ! -b /dev/mapper/knurl-2")
 	l.request(p, recovery, "recovery")
 	l.verify()
+	l.must("sudo systemctl restart knurlos-panel")
+	journal := l.must("sudo cat /var/lib/knurlos-open/activity.json")
+	var entries []struct {
+		ID, Result string
+		At         time.Time
+		Actor      int64
+		Member     int
+	}
+	if json.Unmarshal([]byte(journal), &entries) != nil || len(entries) != 2 || entries[0].Member != 2 || entries[0].Result != "wrong_secret" || entries[1].Result != "done" || entries[0].Actor == 0 || entries[1].Actor != entries[0].Actor || entries[0].At.IsZero() || entries[0].ID == entries[1].ID || strings.Contains(journal, recovery) || strings.Contains(journal, diskKey) {
+		t.Fatal("incomplete or sensitive activity after restart")
+	}
+}
+
+// Stop only the operation after all key attempts. A deliberate resume must
+// finish the existing work without another call that consumes a passphrase.
+func TestUnlockInterrupted(t *testing.T) {
+	l := unlockLab(t, 2)
+	for _, boundary := range []string{"systemd-mount", "systemctl"} {
+		l.must(fmt.Sprintf(`sudo sh -ec '
+  mkdir -p /opt/test-bin /run/systemd/system/knurlos-open.service.d
+  printf "[Service]\nBindReadOnlyPaths=/opt/test-bin/%[1]s:/usr/bin/%[1]s\n" >/run/systemd/system/knurlos-open.service.d/test.conf
+  printf "#!/bin/sh\\ntouch /run/paused\\nexec sleep 60\\n" >/opt/test-bin/%[1]s
+  chmod +x /opt/test-bin/%[1]s
+  systemctl daemon-reload; systemctl show knurlos-open.service -p BindReadOnlyPaths | grep -q test-bin'`, boundary))
+		l.request(l.waitOpen("closed"), diskKey, "passphrase")
+		l.must("for i in $(seq 1 200); do test -e /run/paused && exit 0; sleep .05; done; exit 1")
+		l.must("sudo systemctl stop knurlos-open.service && sudo rm /run/systemd/system/knurlos-open.service.d/test.conf && sudo systemctl daemon-reload")
+		p := l.waitOpen("resume")
+		if p.Mounted != (boundary == "systemctl") || l.dataTargetActive() {
+			t.Fatal("unsafe intermediate state", p)
+		}
+		l.phone.want("POST", "/api/unlock", map[string]string{"revision": p.Revision, "kind": "resume"}, 202, `"id"`)
+		l.verify()
+		if boundary == "systemd-mount" {
+			l.PowerCut()
+			l.Start()
+		}
+	}
 }

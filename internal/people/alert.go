@@ -36,7 +36,8 @@ func (s *Store) RecordAlert(ctx context.Context, c alert.Change) error {
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO incident(id,key,severity,destination,opened) VALUES(?,?,?,?,?)
- ON CONFLICT(id) DO UPDATE SET key=excluded.key,severity=excluded.severity,destination=excluded.destination,opened=excluded.opened`, c.ID, c.Key, c.Severity, c.Destination, c.At.UnixMilli())
+ ON CONFLICT(id) DO UPDATE SET key=excluded.key,severity=excluded.severity,destination=excluded.destination,opened=excluded.opened
+ WHERE incident.opened!=excluded.opened OR incident.key!=excluded.key OR incident.severity!=excluded.severity`, c.ID, c.Key, c.Severity, c.Destination, c.At.UnixMilli())
 	return err
 }
 

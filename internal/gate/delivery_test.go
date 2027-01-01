@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tarikbc/KnurlOS/internal/address"
 	"github.com/tarikbc/KnurlOS/internal/delivery"
 )
 
@@ -197,11 +198,10 @@ func TestDestinationChecks(t *testing.T) {
 func TestAlertRetryAndOptOut(t *testing.T) {
 	var calls atomic.Int32
 	d, _ := localReceiver(t, func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) > 1 {
+		if calls.Add(1) > 2 {
 			w.WriteHeader(429)
 		}
 	})
-	d.retry = time.Millisecond * 25
 	ch, err := d.ChangeAlert(t.Context(), "subscribe", subscription(t))
 	if err != nil {
 		t.Fatal(err)
@@ -210,32 +210,39 @@ func TestAlertRetryAndOptOut(t *testing.T) {
 	if _, err = d.ChangeAlert(t.Context(), "confirm", ref); err != nil {
 		t.Fatal(err)
 	}
-	if err = d.Deliver(t.Context(), delivery.Change{ID: testIncident, Transition: "open", Destination: "/#home", At: time.Now()}); err != nil {
+	// First establish that this recipient received the original warning.
+	// The escalation and its recovery then both encounter rate limiting.
+	if err = d.Deliver(t.Context(), delivery.Change{ID: testIncident, Transition: "open", Severity: "warn", Destination: "/#home", At: time.Now().Add(-time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
-	for end := time.Now().Add(time.Second); time.Now().Before(end) && calls.Load() < 4; {
-		time.Sleep(time.Millisecond * 5)
+	waitJobs(t, d)
+	escalation := delivery.Change{ID: testIncident, Transition: "open", Severity: "bad", Destination: "/#home", At: time.Now()}
+	for range 3 {
+		if err = d.Deliver(t.Context(), escalation); err != nil {
+			t.Fatal(err)
+		}
+		waitJobs(t, d)
 	}
-	time.Sleep(time.Millisecond * 150)
-	if calls.Load() != 4 {
+	if calls.Load() != 5 {
 		t.Fatal("unexpected retry count", calls.Load())
 	}
 	status, _ := d.Alerts(t.Context())
 	if status.Channels[0].Problem != "limited" {
 		t.Fatal("429 was hidden")
 	}
-	d.retry = 200 * time.Millisecond
-	if err = d.Deliver(t.Context(), delivery.Change{ID: testIncident, Transition: "resolved", Destination: "/#home", At: time.Now()}); err != nil {
+	recovery := delivery.Change{ID: testIncident, Transition: "resolved", Destination: "/#home", At: time.Now()}
+	if err = d.Deliver(t.Context(), recovery); err != nil {
 		t.Fatal(err)
 	}
-	for end := time.Now().Add(time.Second); time.Now().Before(end) && calls.Load() < 5; {
-		time.Sleep(time.Millisecond * 5)
-	}
+	waitJobs(t, d)
 	if _, err = d.ChangeAlert(t.Context(), "remove", ref); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(270 * time.Millisecond)
-	if calls.Load() != 5 {
+	if err = d.Deliver(t.Context(), recovery); err != nil {
+		t.Fatal(err)
+	}
+	waitJobs(t, d)
+	if calls.Load() != 6 {
 		t.Fatal("pending retry continued after removal", calls.Load())
 	}
 }
@@ -496,5 +503,308 @@ func TestMaskedDestinationsRemainDistinct(t *testing.T) {
 			t.Fatal("device descriptions are identical")
 		}
 		labels[ch.Destination] = true
+	}
+}
+
+// Each receiver has independent delivery evidence. The observer resends the
+// same incident only after checking the disks again.
+func TestRetryClosedDisksAfterOutage(t *testing.T) {
+	var first, second atomic.Int32
+	var offline atomic.Bool
+	d, server := localReceiver(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Topic") == "test" {
+			w.WriteHeader(201)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/first") {
+			first.Add(1)
+		} else {
+			second.Add(1)
+			if offline.Load() {
+				w.WriteHeader(503)
+				return
+			}
+		}
+		w.WriteHeader(201)
+	})
+	ctx := t.Context()
+	for _, name := range []string{"first", "second"} {
+		in := subscription(t)
+		in.Subscription.Endpoint += "/" + name
+		ch, err := d.ChangeAlert(ctx, "subscribe", in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = d.ChangeAlert(ctx, "confirm", delivery.Request{ID: ch.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change := delivery.Change{ID: testIncident, Key: "storage.locked", Severity: "warn", Transition: "open", Destination: "/#home", At: time.Now()}
+	offline.Store(true)
+	for range 3 {
+		if err := d.Deliver(ctx, change); err != nil {
+			t.Fatal(err)
+		}
+		waitJobs(t, d)
+	}
+	if first.Load() != 1 || second.Load() != 3 {
+		t.Fatal(first.Load(), second.Load())
+	}
+	d.close()
+	restart, err := newDelivery(d.dir, d.name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restart.close()
+	stubNetwork(t, restart, server.Certificate(), server.Listener.Addr().String())
+	offline.Store(false)
+	replay, err := restart.ReplayStatus(ctx)
+	if err != nil || len(replay.Pending) != 1 || !replay.Refresh || !replay.Pending[0].At.Equal(change.At) {
+		t.Fatal("retry state did not survive restart", replay, err)
+	}
+	change.At = change.At.Truncate(time.Millisecond)
+	for range 2 {
+		if err := restart.Deliver(ctx, change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitJobs(t, restart)
+	if left, err := restart.ReplayStatus(ctx); err != nil || len(left.Pending) != 0 || left.Refresh {
+		t.Fatal(left, err)
+	}
+	if first.Load() != 1 || second.Load() != 4 {
+		t.Fatalf("sent to a confirmed recipient twice or forgot a pending delivery: %d, %d", first.Load(), second.Load())
+	}
+}
+
+func waitJobs(t *testing.T, d *Delivery) {
+	t.Helper()
+	for until := time.Now().Add(2 * time.Second); time.Now().Before(until); time.Sleep(time.Millisecond) {
+		d.mu.Lock()
+		done := len(d.jobs) == 0
+		d.mu.Unlock()
+		if done {
+			return
+		}
+	}
+	t.Fatal("delivery never finished")
+}
+
+func TestReplacementPhoneGetsCurrentIncident(t *testing.T) {
+	var old, current atomic.Int32
+	d, _ := localReceiver(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Topic") != "test" {
+			if strings.HasSuffix(r.URL.Path, "/old") {
+				old.Add(1)
+				w.WriteHeader(410)
+				return
+			}
+			current.Add(1)
+		}
+		w.WriteHeader(201)
+	})
+	c := delivery.Change{ID: testIncident, Key: "storage.locked", Severity: "warn", Destination: "/#home", Transition: "open", At: time.Now()}
+	for _, name := range []string{"old", "replacement"} {
+		in := subscription(t)
+		in.Subscription.Endpoint += "/" + name
+		ch, err := d.ChangeAlert(t.Context(), "subscribe", in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = d.ChangeAlert(t.Context(), "confirm", delivery.Request{ID: ch.ID}); err != nil {
+			t.Fatal(err)
+		}
+		if err = d.Deliver(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+		waitJobs(t, d)
+	}
+	if old.Load() != 1 || current.Load() != 1 {
+		t.Fatalf("old %d, replacement %d", old.Load(), current.Load())
+	}
+}
+
+func TestReplayStatusAndPushOrdering(t *testing.T) {
+	var calls atomic.Int32
+	d, _ := localReceiver(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Topic") == "test" {
+			w.WriteHeader(201)
+			return
+		}
+		calls.Add(1)
+		w.WriteHeader(503)
+	})
+	ctx := t.Context()
+	in := subscription(t)
+	ch, err := d.ChangeAlert(ctx, "subscribe", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = d.ChangeAlert(ctx, "confirm", delivery.Request{ID: ch.ID}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(wantRefresh bool, wantPending int) {
+		t.Helper()
+		s, err := d.ReplayStatus(ctx)
+		if err != nil || s.Refresh != wantRefresh || len(s.Pending) != wantPending {
+			t.Fatal(s, err)
+		}
+		b, _ := json.Marshal(s)
+		if bytes.Contains(b, []byte(ch.ID)) || bytes.Contains(b, []byte("sensitive-path")) {
+			t.Fatal("revealed a private destination")
+		}
+	}
+	check(true, 0)
+	original := time.Date(2027, 1, 1, 10, 0, 0, 777000000, time.UTC)
+	c := delivery.Change{ID: testIncident, Key: "storage.locked", Severity: "warn", Destination: "/#home", Transition: "open", At: original}
+	b, _ := json.Marshal(notice(c.Transition, c.ID, c.Destination, c.At))
+	var wire struct{ At int64 }
+	if json.Unmarshal(b, &wire) != nil || wire.At != original.UnixMilli() {
+		t.Fatal("wrong ordering timestamp", string(b))
+	}
+	for range 3 {
+		if err = d.Deliver(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		check(false, 1)
+		waitJobs(t, d)
+		check(false, 1)
+	}
+	if calls.Load() != 3 {
+		t.Fatal(calls.Load())
+	}
+	c.Transition = "resolved"
+	c.At = original.Add(time.Second)
+	if err = d.Deliver(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	waitJobs(t, d)
+	if calls.Load() != 3 {
+		t.Fatal("sent recovery without a prior warning")
+	}
+	check(false, 0)
+	if _, err = d.ChangeAlert(ctx, "remove", delivery.Request{ID: ch.ID}); err != nil {
+		t.Fatal(err)
+	}
+	check(true, 0)
+}
+
+func TestRetryNeedsFreshEvidence(t *testing.T) {
+	var attempts atomic.Int32
+	d, _ := localReceiver(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Topic") == "test" {
+			w.WriteHeader(201)
+			return
+		}
+		attempts.Add(1)
+		w.WriteHeader(503)
+	})
+	ch, err := d.ChangeAlert(t.Context(), "subscribe", subscription(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = d.ChangeAlert(t.Context(), "confirm", delivery.Request{ID: ch.ID}); err != nil {
+		t.Fatal(err)
+	}
+	c := delivery.Change{ID: testIncident, Transition: "open", Key: "storage.locked", Severity: "warn", Destination: "/#home", At: time.Now()}
+	if err = d.Deliver(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	waitJobs(t, d)
+	if attempts.Load() != 1 {
+		t.Fatal("retried without new evidence", attempts.Load())
+	}
+}
+
+func TestGateReplayOverSocket(t *testing.T) {
+	d, _ := localReceiver(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Topic") != "test" {
+			w.WriteHeader(410)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+	})
+	socket := filepath.Join(t.TempDir(), "alerts")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &http.Server{Handler: address.Handler(address.New(address.Config{Dir: t.TempDir()}), d)}
+	go h.Serve(listener)
+	defer h.Close()
+	remote := address.At(socket)
+	ctx := t.Context()
+	ch, err := remote.ChangeAlert(ctx, "subscribe", subscription(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = remote.ChangeAlert(ctx, "confirm", delivery.Request{ID: ch.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if replay, err := remote.ReplayStatus(ctx); err != nil || !replay.Refresh || len(replay.Pending) != 0 {
+		t.Fatal(replay, err)
+	}
+	if err := remote.Deliver(ctx, delivery.Change{ID: testIncident, Transition: "open", Key: "storage.locked", Severity: "warn", Destination: "/#home", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	waitJobs(t, d)
+	replay, err := remote.ReplayStatus(ctx)
+	if err != nil || !replay.Refresh || len(replay.Pending) != 0 {
+		t.Fatal("410 had no refresh", replay, err)
+	}
+	if active, err := remote.AlertsEnabled(ctx); err != nil || active {
+		t.Fatal(active, err)
+	}
+}
+
+// The owner sees the unlock result in the panel. End the incident without
+// sending another message, even when a delivery had to wait for a connection.
+func TestUnlockIsQuiet(t *testing.T) {
+	for _, unreachable := range []bool{false, true} {
+		var calls atomic.Int32
+		d, _ := localReceiver(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Topic") != "test" {
+				calls.Add(1)
+				if unreachable {
+					w.WriteHeader(503)
+					return
+				}
+			}
+			w.WriteHeader(201)
+		})
+		ctx := t.Context()
+		ch, err := d.ChangeAlert(ctx, "subscribe", subscription(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = d.ChangeAlert(ctx, "confirm", delivery.Request{ID: ch.ID}); err != nil {
+			t.Fatal(err)
+		}
+		warning := delivery.Change{ID: testIncident, Key: "storage.locked", Transition: "open", Severity: "warn", Destination: "/#home", At: time.Now()}
+		send := func(c delivery.Change) {
+			t.Helper()
+			if err := d.Deliver(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+			waitJobs(t, d)
+		}
+		send(warning)
+		resolved := warning
+		resolved.Transition = "resolved"
+		resolved.At = warning.At.Add(time.Second)
+		send(resolved)
+		send(resolved)
+		send(warning)
+		if got := calls.Load(); got != 1 {
+			t.Errorf("got %d notifications for one unlock", got)
+		}
+		if state, err := d.ReplayStatus(ctx); err != nil || len(state.Pending) != 0 {
+			t.Fatal("stale warning pending", state, err)
+		}
+		warning.At = warning.At.Add(2 * time.Second)
+		send(warning)
+		if calls.Load() != 2 {
+			t.Error("the next lock must still send one warning")
+		}
 	}
 }

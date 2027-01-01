@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/chromedp"
 	"github.com/tarikbc/KnurlOS/internal/delivery"
 )
 
@@ -202,4 +203,41 @@ func alertView(t *testing.T, which string) *device {
 		}
 	}
 	return d
+}
+
+// Exercise the production worker handler with a local notification sink.
+// Reload clears its in-memory state, but must not let an older push win.
+func TestPushOrderAcrossRestart(t *testing.T) {
+	t.Parallel()
+	d := newSite(t).device(still)
+	for i := 0; i < 2; i++ {
+		if i == 1 {
+			d.do(chromedp.Reload())
+		}
+		d.see("Setup code")
+		d.js(`(async()=>{
+   window.received=[]
+   window.registration={showNotification:async title=>{received.push(title)}}
+   await import('/worker.js')
+   window.sendNotice=async(at,title)=>{
+    const e=new Event('push')
+    e.data={json:()=>({id:'incident',title,body:'test',path:'/#home',at})}
+    let promise
+    e.waitUntil=p=>{promise=p}
+    window.dispatchEvent(e)
+    await promise
+   }
+  })()`)
+		if i == 0 {
+			d.js("sendNotice(200,'resolved')")
+			d.wait("resolution missing", "received.join()=='resolved'")
+			continue
+		}
+		d.js("sendNotice(100,'old')")
+		if ask[int](d, "received.length") != 0 {
+			t.Fatal("late warning replaced recovery")
+		}
+		d.js("sendNotice(300,'new')")
+		d.wait("new incident missing", "received.join()=='new'")
+	}
 }

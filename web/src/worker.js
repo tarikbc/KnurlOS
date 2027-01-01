@@ -29,15 +29,55 @@ self.addEventListener('fetch', event => {
 
 // A notification can only open the local panel. The panel requests current
 // facts before it shows a status. One tag replaces an earlier warning.
+// Retain only the latest timestamp per opaque tag. Browser delivery can
+// reorder two pushes even across worker restarts. One read/write transaction
+// compares and updates the tag before a notification can replace its successor.
+function newer(id, at) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('knurlos-alerts', 1)
+    open.onupgradeneeded = () => open.result.createObjectStore('latest')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result, tx = db.transaction('latest', 'readwrite')
+      const store = tx.objectStore('latest'), previous = store.get(id)
+      let show = false
+      previous.onsuccess = () => {
+        if (previous.result >= at) return
+        show = true
+        store.put(at, id)
+        const count = store.count()
+        count.onsuccess = () => {
+          if (count.result <= 1024) return
+          let oldest = null, time = Infinity
+          const all = store.openCursor()
+          all.onsuccess = () => {
+            const row = all.result
+            if (!row) { if (oldest != null) store.delete(oldest); return }
+            if (row.key != id && row.value < time) { time = row.value; oldest = row.key }
+            row.continue()
+          }
+        }
+      }
+      tx.oncomplete = () => { db.close(); resolve(show) }
+      tx.onabort = () => { db.close(); reject(tx.error) }
+    }
+  })
+}
+
+let notices = Promise.resolve()
 self.addEventListener('push', event => {
   if (!event.data) return
   const msg = event.data.json()
-  if (!msg.id || !msg.title || !msg.body) return
+  if (!msg.id || !msg.title || !msg.body || !Number.isSafeInteger(msg.at)) return
   const path = /^\/#(?:server|apps|home)(?:\/[a-z]+)?$/.test(msg.path) ? msg.path : '/'
-  event.waitUntil(self.registration.showNotification(msg.title, {
-    tag: msg.id, body: msg.body, data: {path},
-    icon: assets.find(name => name.endsWith('/icon-192.png')),
-  }))
+  notices = notices.catch(() => {}).then(async () => {
+    if (!await newer(msg.id, msg.at)) return
+    await self.registration.showNotification(msg.title, {
+      tag: msg.id, body: msg.body, data: {path},
+      icon: assets.find(name => name.endsWith('/icon-192.png')),
+    })
+  })
+  event.waitUntil(notices)
 })
 self.addEventListener('notificationclick', event => {
   event.notification.close()

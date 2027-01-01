@@ -67,6 +67,13 @@ func fresh(at, now time.Time, limit time.Duration) bool {
 // Changes returns only new, changed and proven resolved incidents. A person
 // can have two failing disks, or a failed job and an unrelated late job.
 func Changes(previous []Incident, s Snapshot, now time.Time) []Change {
+	return Recheck(previous, nil, s, now)
+}
+
+// Recheck includes a pending transition only if the facts still prove it.
+// Preserve its time and ID so recipients which already got it can skip it.
+// A pending resolution can outlive its row in the open incident table.
+func Recheck(previous []Incident, replay map[string]Change, s Snapshot, now time.Time) []Change {
 	const recent = 30 * time.Second
 	if !fresh(s.At, now, recent) {
 		return nil
@@ -128,7 +135,7 @@ func Changes(previous []Incident, s Snapshot, now time.Time) []Change {
 		seen("certificate", "")
 	}
 	switch s.Lock {
-	case "closed", "opening", "mount", "mounting", "missing":
+	case "closed", "missing":
 		s.Findings = append(slices.Clone(s.Findings), judge.Finding{Key: "storage.locked", Light: "warn"})
 	case "open":
 		seen("lock", "")
@@ -136,6 +143,9 @@ func Changes(previous []Incident, s Snapshot, now time.Time) []Change {
 		if haveStorage {
 			seen("lock", "")
 		}
+	default:
+		// Opening, mounting and a partial view do not prove either outcome.
+		s.Lock = "unknown"
 	}
 	for _, finding := range s.Findings {
 		r, ok := rules[finding.Key]
@@ -166,14 +176,37 @@ func Changes(previous []Incident, s Snapshot, now time.Time) []Change {
 		}
 		current[id] = Change{ID: id, Key: finding.Key, Severity: finding.Light, Transition: "open", Destination: r.destination, At: now}
 	}
+	latest := maps.Clone(replay)
+	if latest == nil {
+		latest = make(map[string]Change, len(previous))
+	}
 	for _, old := range previous {
-		if next, ok := current[old.ID]; ok {
-			if old.Severity == next.Severity && old.Key == next.Key {
-				delete(current, old.ID)
+		if queued, ok := latest[old.ID]; !ok || queued.At.Before(old.At) {
+			latest[old.ID] = old
+		}
+	}
+	for id, old := range latest {
+		_, retry := replay[id]
+		next, open := current[id]
+		if !open {
+			if !observed[id] {
+				continue
 			}
-		} else if observed[old.ID] {
-			old.At, old.Transition = now, "resolved"
-			current[old.ID] = old
+			next = old
+			next.Transition = "resolved"
+			next.At = now
+		}
+		if old.Transition == next.Transition && old.Key == next.Key && old.Severity == next.Severity {
+			if retry {
+				current[id] = old
+			} else {
+				delete(current, id)
+			}
+		} else {
+			if next.At.UnixMilli() <= old.At.UnixMilli() {
+				next.At = old.At.Add(time.Millisecond)
+			}
+			current[id] = next
 		}
 	}
 	out := make([]Change, 0, len(current))

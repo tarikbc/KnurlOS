@@ -727,6 +727,7 @@ func Volumes(ctx context.Context, root string) ([]Volume, []Storage, error) {
 			for _, d := range disks {
 				if d.ID == parents[0] {
 					v.Serial = d.Serial
+					v.DiskID = d.ID
 					v.System = sys[d.ID]
 				}
 			}
@@ -739,6 +740,7 @@ func Volumes(ctx context.Context, root string) ([]Volume, []Storage, error) {
 					if m.Type == "crypt" && len(m.Children) == 0 {
 						v.Busy = false
 						v.Mapper = m.Name
+						v.MappedNumber = strings.TrimSpace(m.Number)
 						v.Filesystem = m.UUID
 						v.Kind = m.FSType
 					}
@@ -746,6 +748,17 @@ func Volumes(ctx context.Context, root string) ([]Volume, []Storage, error) {
 			}
 		}
 		all = append(all, v)
+	}
+	// Account for a filesystem with the same UUID on an unregistered
+	// device, including a bare partition. Btrfs discovers peers automatically.
+	for _, b := range s.blocks {
+		if b.FSType != "btrfs" || b.UUID == "" {
+			continue
+		}
+		num := strings.TrimSpace(b.Number)
+		if !slices.ContainsFunc(all, func(v Volume) bool { return v.Filesystem == b.UUID && v.MappedNumber == num }) {
+			all = append(all, Volume{Device: b.KName, Filesystem: b.UUID, MappedNumber: num, Busy: true})
+		}
 	}
 	// Catch replacement by an unformatted disk with the same serial too.
 	for _, d := range disks {

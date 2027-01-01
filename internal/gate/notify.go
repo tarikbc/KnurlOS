@@ -17,13 +17,14 @@ import (
 
 type notification struct {
 	ID    string `json:"id"`
+	At    int64  `json:"at"`
 	Title string `json:"title"`
 	Body  string `json:"body"`
 	Path  string `json:"path"`
 }
 
-func notice(transition, id, path string) notification {
-	msg := notification{ID: id, Path: path}
+func notice(transition, id, path string, at time.Time) notification {
+	msg := notification{ID: id, Path: path, At: at.UnixMilli()}
 	switch transition {
 	case "test":
 		msg.ID = "test"
