@@ -1,0 +1,28 @@
+-- lsblk --
+{"blockdevices": [
+  {"name": "sda", "kname": "sda", "maj:min": "8:0", "type": "disk", "size": 12000000000000, "model": "EXAMPLE HDD12", "serial": "EX7KD2", "wwn": "0x5000000000000a01", "rota": true, "tran": "sata", "fstype": null, "label": null, "uuid": null, "children": [
+    {"name": "sda1", "kname": "sda1", "maj:min": "8:1", "type": "part", "size": 12000000000000, "model": null, "serial": null, "wwn": null, "rota": true, "tran": null, "fstype": "ext4", "label": null, "uuid": "e4000000-0000-4000-8000-0000000000e4"}
+  ]},
+  {"name": "mmcblk0", "kname": "mmcblk0", "maj:min": "179:0", "type": "disk", "size": 62000000000, "model": "CARD64", "serial": "0x1a2b3c4d", "wwn": null, "rota": false, "tran": "mmc", "fstype": null, "label": null, "uuid": null, "children": [
+    {"name": "mmcblk0p1", "kname": "mmcblk0p1", "maj:min": "179:1", "type": "part", "size": 536870912, "model": null, "serial": null, "wwn": null, "rota": false, "tran": null, "fstype": "vfat", "label": null, "uuid": "AB12-CD34"},
+    {"name": "mmcblk0p2", "kname": "mmcblk0p2", "maj:min": "179:2", "type": "part", "size": 60000000000, "model": null, "serial": null, "wwn": null, "rota": false, "tran": null, "fstype": "ext4", "label": null, "uuid": "c0a1f7e2-0000-4000-8000-000000000001"}
+  ]},
+  {"name": "mmcblk0boot0", "kname": "mmcblk0boot0", "maj:min": "179:8", "type": "disk", "size": 4194304, "model": null, "serial": null, "wwn": null, "rota": false, "tran": null, "fstype": null, "label": null, "uuid": null},
+  {"name": "zram0", "kname": "zram0", "maj:min": "254:0", "type": "disk", "size": 2000000000, "model": null, "serial": null, "wwn": null, "rota": false, "tran": null, "fstype": null, "label": null, "uuid": null}
+]}
+-- statfs --
+/ 15000000 13486328 11718750 4096
+/media/films 2685546875 488281250 244140625 4096
+-- etc/fstab --
+# made by the installer
+UUID=c0a1f7e2-0000-4000-8000-000000000001 / ext4 errors=remount-ro 0 1
+UUID=AB12-CD34 /boot/efi vfat umask=0077 0 1
+UUID=e4000000-0000-4000-8000-0000000000e4 /media/films ext4 defaults 0 2
+-- proc/self/mountinfo --
+22 1 179:2 / / rw,relatime shared:1 - ext4 /dev/mmcblk0p2 rw
+23 22 179:1 / /boot/efi rw,relatime shared:2 - vfat /dev/mmcblk0p1 rw
+24 22 0:21 / /run rw,nosuid shared:3 - tmpfs tmpfs rw
+30 22 8:1 / /media/films rw,relatime shared:9 - ext4 /dev/sda1 rw
+-- sys/block/mmcblk0/device/ --
+-- sys/block/mmcblk0boot0/device/ --
+-- sys/block/sda/device/ --

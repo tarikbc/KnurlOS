@@ -22,21 +22,26 @@ type running struct {
 
 func start(t *testing.T) *running {
 	t.Helper()
+	return startWith(t, Source{})
+}
+
+func startWith(t *testing.T, source Source) *running {
+	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "knurlos") // the path of a socket must be short
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	return startIn(t, dir)
+	return startIn(t, dir, source)
 }
 
-func startIn(t *testing.T, dir string) *running {
+func startIn(t *testing.T, dir string, source Source) *running {
 	t.Helper()
 	ctx, stop := context.WithCancel(context.Background())
 	r := &running{filepath.Join(dir, "state"), filepath.Join(dir, "run"), stop, make(chan error, 1)}
 	os.Mkdir(r.state, 0o700)
 	os.Mkdir(r.run, 0o750)
-	go func() { r.end <- Run(ctx, r.state, r.run) }()
+	go func() { r.end <- Run(ctx, r.state, r.run, source) }()
 	t.Cleanup(stop)
 	for range 300 {
 		if c, err := net.Dial("unix", filepath.Join(r.run, "control.sock")); err == nil {
@@ -197,14 +202,14 @@ func TestOldSocketFile(t *testing.T) {
 		l.SetUnlinkOnClose(false)
 		l.Close()
 	}
-	r := startIn(t, dir)
+	r := startIn(t, dir, Source{})
 	if a, err := r.client("panel.sock").Get("http://panel/api/state"); err != nil || a.StatusCode != 200 {
 		t.Fatalf("%v, %v", a, err)
 	}
 }
 
 func TestRunNeedsItsFolders(t *testing.T) {
-	if err := Run(t.Context(), "", ""); err == nil {
+	if err := Run(t.Context(), "", "", Source{}); err == nil {
 		t.Fatal("it runs without folders")
 	}
 }

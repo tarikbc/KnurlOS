@@ -22,17 +22,24 @@ type server struct {
 	t     *testing.T
 	store *people.Store
 	limit *people.Limiter
+	file  string
 }
 
 func newServer(t *testing.T) *server {
 	t.Helper()
-	store, err := people.Open(filepath.Join(t.TempDir(), "panel.db"))
+	return newServerWith(t, Source{})
+}
+
+func newServerWith(t *testing.T, source Source) *server {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "panel.db")
+	store, err := people.Open(file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
 	limit := people.NewLimiter()
-	return &server{Handler(store, limit, fstest.MapFS{}), t, store, limit}
+	return &server{Handler(store, limit, source, fstest.MapFS{}), t, store, limit, file}
 }
 
 func (s *server) code() string {
@@ -331,7 +338,7 @@ func TestNothingSecretInTheLog(t *testing.T) {
 func TestScreensComeFromTheFiles(t *testing.T) {
 	t.Parallel()
 	s := newServer(t)
-	h := Handler(s.store, s.limit, fstest.MapFS{"index.html": {Data: []byte("<p>hello")}})
+	h := Handler(s.store, s.limit, Source{}, fstest.MapFS{"index.html": {Data: []byte("<p>hello")}})
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "https://nas.local/", nil))
 	if b, _ := io.ReadAll(w.Body); w.Code != 200 || string(b) != "<p>hello" {
@@ -355,7 +362,11 @@ func TestOneAddressCannotKillACode(t *testing.T) {
 			}
 		}
 		for range 10 {
-			s.send("POST", call, body(wrong(code))).want(t, 429, `{"error":"wait","seconds":30}`)
+			// This is a real clock, and a busy computer needs some seconds for a code.
+			a := s.send("POST", call, body(wrong(code)))
+			if seconds, _ := a.body["seconds"].(float64); a.Code != 429 || a.body["error"] != "wait" || seconds < 1 || seconds > 30 {
+				t.Fatalf("%s: %d %v", call, a.Code, a.body)
+			}
 		}
 		if a := s.send("POST", call, body(code), "X-Forwarded-For: 192.0.2.2"); a.Code >= 300 {
 			t.Fatalf("%s: the owner gets %d %v", call, a.Code, a.body)

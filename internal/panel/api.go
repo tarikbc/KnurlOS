@@ -27,12 +27,17 @@ type api struct {
 	store *people.Store
 	limit *people.Limiter // for passwords
 	codes *people.Limiter // for codes: one address must not use up all tries
+	watch *watch
 }
 
 // Handler answers the requests that come from the gate. It trusts the address
 // in X-Forwarded-For, because only the gate can reach it.
-func Handler(s *people.Store, l *people.Limiter, files fs.FS) http.Handler {
-	a := &api{s, l, people.NewLimiter()}
+func Handler(s *people.Store, l *people.Limiter, source Source, files fs.FS) http.Handler {
+	return handler(s, l, &watch{Source: source, store: s}, files)
+}
+
+func handler(s *people.Store, l *people.Limiter, server *watch, files fs.FS) http.Handler {
+	a := &api{s, l, people.NewLimiter(), server}
 	calls := http.NewServeMux()
 	calls.HandleFunc("GET /api/state", a.state)
 	calls.HandleFunc("POST /api/setup/check", a.setupCheck)
@@ -40,6 +45,9 @@ func Handler(s *people.Store, l *people.Limiter, files fs.FS) http.Handler {
 	calls.HandleFunc("POST /api/signin", a.signIn)
 	calls.HandleFunc("POST /api/reset", a.reset)
 	calls.HandleFunc("POST /api/signout", a.signOut)
+	calls.HandleFunc("GET /api/server", a.owner(a.server))
+	calls.HandleFunc("GET /api/log", a.owner(a.log))
+	calls.HandleFunc("POST /api/known/forget", a.owner(a.forget))
 	calls.HandleFunc("/", a.unknown)
 
 	// Another page, also an app on another port of this server, must not change
@@ -92,6 +100,9 @@ var failures = []struct {
 	{people.ErrCodeDead, http.StatusGone, "code_dead"},
 	{people.ErrOwnerExists, http.StatusConflict, "owner_exists"},
 	{people.ErrNoOwner, http.StatusConflict, "no_owner"},
+	{people.ErrNotKnown, http.StatusNotFound, "not_found"},
+	{errStillHere, http.StatusConflict, "still_here"},
+	{errHelperDown, http.StatusServiceUnavailable, "helper_down"},
 }
 
 // fail answers with the name of a known error. All others are faults of the

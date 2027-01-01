@@ -23,8 +23,8 @@ const (
 )
 
 // Run serves until ctx ends. The data is in stateDir, the two sockets are in
-// runDir.
-func Run(ctx context.Context, stateDir, runDir string) error {
+// runDir. source knows how the server is.
+func Run(ctx context.Context, stateDir, runDir string, source Source) error {
 	if stateDir == "" || runDir == "" {
 		return errors.New("the panel needs STATE_DIRECTORY and RUNTIME_DIRECTORY, which systemd sets")
 	}
@@ -45,9 +45,10 @@ func Run(ctx context.Context, stateDir, runDir string) error {
 	}
 	defer commands.Close()
 
+	server := &watch{Source: source, store: store}
 	servers := []*http.Server{
-		newServerFor(Handler(store, people.NewLimiter(), web.Files())),
-		newServerFor(control(store)),
+		newServerFor(handler(store, people.NewLimiter(), server, web.Files())),
+		newServerFor(control(store, server)),
 	}
 	ended := make(chan error, len(servers))
 	for i, l := range []net.Listener{screens, commands} {

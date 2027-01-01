@@ -58,6 +58,7 @@ func TestWeight(t *testing.T) {
 		t.Fatal("the meter of the disk does not work: the new account wrote nothing")
 	}
 
+	v.look() // so the helper runs, and has to end by itself
 	time.Sleep(measure / 5)
 	read, write := disk()
 	used := processor()
@@ -88,8 +89,14 @@ func TestWeight(t *testing.T) {
 	if readNow != read || writeNow != write {
 		t.Error("the disk cannot sleep")
 	}
-	if log := v.must("sudo journalctl -q --no-pager -u 'knurlos*' --since @" + from); log != "" {
+	// The helper ends one time after the last question, and systemd writes this.
+	const ends = "knurlos-helper.service: Deactivated successfully."
+	log := strings.TrimSpace(v.must("sudo journalctl -q --no-pager -u 'knurlos*' --since @" + from))
+	if lines := strings.Split(log, "\n"); log != "" && (len(lines) > 1 || !strings.HasSuffix(lines[0], ends)) {
 		t.Errorf("the log also wakes the disk:\n%s", log)
+	}
+	if out, _ := v.Run("pgrep -af '^/usr/bin/knurlos helper'"); measure > 6*time.Minute && out != "" {
+		t.Errorf("the helper still runs, but nobody asked for %s:\n%s", measure, out)
 	}
 	phone.wantPerson("Ana") // all this time it was ready
 }

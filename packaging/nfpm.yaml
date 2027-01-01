@@ -15,6 +15,7 @@ description: |
 depends:
   - systemd (>= 254)
   - init-system-helpers
+  - smartmontools
 contents:
   - src: ${OUT}/knurlos
     dst: /usr/bin/knurlos

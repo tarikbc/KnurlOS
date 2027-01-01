@@ -48,6 +48,21 @@ CREATE TABLE code (
 	tries INTEGER NOT NULL,
 	ends  INTEGER
 ) STRICT;
+`, `
+CREATE TABLE known ( -- disks and storages that must not go without a word
+	kind    TEXT NOT NULL CHECK (kind IN ('disk', 'storage')),
+	id      TEXT NOT NULL,
+	name    TEXT NOT NULL,
+	number  INTEGER NOT NULL, -- "Disk 2", 0 without one
+	system  INTEGER NOT NULL,
+	serial  TEXT NOT NULL,
+	size    INTEGER NOT NULL,
+	storage TEXT NOT NULL,    -- of a disk
+	spare   INTEGER NOT NULL, -- disks of this storage that could stop
+	first   INTEGER NOT NULL,
+	last    INTEGER NOT NULL,
+	PRIMARY KEY (kind, id)
+) STRICT;
 `}
 
 // Open opens the file, and makes it if it does not exist.

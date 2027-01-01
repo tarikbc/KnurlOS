@@ -1,0 +1,74 @@
+-- lsblk --
+{"blockdevices": [
+  {"name": "sda", "kname": "sda", "maj:min": "8:0", "type": "disk", "size": 12000000000000, "model": "EXAMPLE HDD12", "serial": "EX7KD2", "wwn": "0x5000000000000a01", "rota": true, "tran": "sata", "fstype": null, "label": null, "uuid": null, "children": [
+    {"name": "sda1", "kname": "sda1", "maj:min": "8:1", "type": "part", "size": 12000000000000, "model": null, "serial": null, "wwn": null, "rota": true, "tran": null, "fstype": "linux_raid_member", "label": "nas:0", "uuid": "aa00bb00-1111-2222-3333-444455556666", "children": [
+      {"name": "md0", "kname": "md0", "maj:min": "9:0", "type": "raid1", "size": 12000000000000, "model": null, "serial": null, "wwn": null, "rota": true, "tran": null, "fstype": "btrfs", "label": "data", "uuid": "d47a0000-0000-4000-8000-0000000000d1"}
+    ]}
+  ]},
+  {"name": "sdb", "kname": "sdb", "maj:min": "8:16", "type": "disk", "size": 12000000000000, "model": "EXAMPLE HDD12", "serial": "EX9PX4", "wwn": "0x5000000000000a02", "rota": true, "tran": "sata", "fstype": null, "label": null, "uuid": null, "children": [
+    {"name": "sdb1", "kname": "sdb1", "maj:min": "8:17", "type": "part", "size": 12000000000000, "model": null, "serial": null, "wwn": null, "rota": true, "tran": null, "fstype": "linux_raid_member", "label": "nas:0", "uuid": "aa00bb00-1111-2222-3333-444455556666", "children": [
+      {"name": "md0", "kname": "md0", "maj:min": "9:0", "type": "raid1", "size": 12000000000000, "model": null, "serial": null, "wwn": null, "rota": true, "tran": null, "fstype": "btrfs", "label": "data", "uuid": "d47a0000-0000-4000-8000-0000000000d1"}
+    ]}
+  ]},
+  {"name": "mmcblk0", "kname": "mmcblk0", "maj:min": "179:0", "type": "disk", "size": 62000000000, "model": "CARD64", "serial": "0x1a2b3c4d", "wwn": null, "rota": false, "tran": "mmc", "fstype": null, "label": null, "uuid": null, "children": [
+    {"name": "mmcblk0p1", "kname": "mmcblk0p1", "maj:min": "179:1", "type": "part", "size": 536870912, "model": null, "serial": null, "wwn": null, "rota": false, "tran": null, "fstype": "vfat", "label": null, "uuid": "AB12-CD34"},
+    {"name": "mmcblk0p2", "kname": "mmcblk0p2", "maj:min": "179:2", "type": "part", "size": 60000000000, "model": null, "serial": null, "wwn": null, "rota": false, "tran": null, "fstype": "ext4", "label": null, "uuid": "c0a1f7e2-0000-4000-8000-000000000001"}
+  ]},
+  {"name": "mmcblk0boot0", "kname": "mmcblk0boot0", "maj:min": "179:8", "type": "disk", "size": 4194304, "model": null, "serial": null, "wwn": null, "rota": false, "tran": null, "fstype": null, "label": null, "uuid": null},
+  {"name": "zram0", "kname": "zram0", "maj:min": "254:0", "type": "disk", "size": 2000000000, "model": null, "serial": null, "wwn": null, "rota": false, "tran": null, "fstype": null, "label": null, "uuid": null}
+]}
+-- statfs --
+/ 15000000 13486328 11718750 4096
+/media/data 2929687500 1562500000 1562500000 4096
+-- etc/fstab --
+# made by the installer
+UUID=c0a1f7e2-0000-4000-8000-000000000001 / ext4 errors=remount-ro 0 1
+UUID=AB12-CD34 /boot/efi vfat umask=0077 0 1
+UUID=d47a0000-0000-4000-8000-0000000000d1 /media/data btrfs defaults,nofail 0 0
+/media/data /srv/shares/all none bind 0 0
+-- proc/self/mountinfo --
+22 1 179:2 / / rw,relatime shared:1 - ext4 /dev/mmcblk0p2 rw
+23 22 179:1 / /boot/efi rw,relatime shared:2 - vfat /dev/mmcblk0p1 rw
+24 22 0:21 / /run rw,nosuid shared:3 - tmpfs tmpfs rw
+30 22 0:40 / /srv/shares/all rw,relatime shared:9 - btrfs /dev/md0 rw,space_cache=v2,subvolid=5,subvol=/
+31 22 0:40 / /media/data rw,relatime shared:9 - btrfs /dev/md0 rw,space_cache=v2,subvolid=5,subvol=/
+32 22 0:40 / /var/lib/apps/data rw,relatime shared:9 - btrfs /dev/md0 rw,space_cache=v2,subvolid=5,subvol=/
+-- sys/block/mmcblk0/device/ --
+-- sys/block/mmcblk0boot0/device/ --
+-- sys/block/sda/device/ --
+-- sys/block/sdb/device/ --
+-- sys/block/md0/md/level --
+raid1
+-- sys/block/md0/md/raid_disks --
+2
+-- sys/block/md0/md/degraded --
+0
+-- sys/block/md0/md/sync_action --
+idle
+-- sys/block/md0/md/sync_completed --
+none
+-- sys/block/md0/md/dev-sda1/state --
+in_sync
+-- sys/block/md0/md/dev-sdb1/state --
+in_sync
+-- sys/fs/btrfs/d47a0000-0000-4000-8000-0000000000d1/allocation/data/single/total_bytes --
+1073741824
+-- sys/fs/btrfs/d47a0000-0000-4000-8000-0000000000d1/allocation/data/flags --
+1
+-- sys/fs/btrfs/d47a0000-0000-4000-8000-0000000000d1/allocation/metadata/dup/total_bytes --
+1073741824
+-- sys/fs/btrfs/d47a0000-0000-4000-8000-0000000000d1/allocation/metadata/flags --
+1
+-- sys/fs/btrfs/d47a0000-0000-4000-8000-0000000000d1/allocation/system/dup/total_bytes --
+1073741824
+-- sys/fs/btrfs/d47a0000-0000-4000-8000-0000000000d1/allocation/system/flags --
+1
+-- sys/fs/btrfs/d47a0000-0000-4000-8000-0000000000d1/devinfo/1/missing --
+0
+-- sys/fs/btrfs/d47a0000-0000-4000-8000-0000000000d1/devinfo/1/error_stats --
+write_errs 0
+read_errs 0
+flush_errs 0
+corruption_errs 0
+generation_errs 0
+-- sys/fs/btrfs/d47a0000-0000-4000-8000-0000000000d1/devices/md0/ --

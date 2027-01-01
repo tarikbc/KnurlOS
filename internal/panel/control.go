@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -20,6 +21,7 @@ const controlSocket = "control.sock"
 var (
 	ErrNoPanel  = errors.New("the panel does not run")
 	ErrNotAdmin = errors.New("this needs the rights of the administrator")
+	ErrNoHelper = errors.New("the helper does not answer")
 )
 
 type codeAnswer struct {
@@ -28,8 +30,16 @@ type codeAnswer struct {
 }
 
 // control answers the command line on the server. Only root can reach it.
-func control(s *people.Store) http.Handler {
+func control(s *people.Store, server *watch) http.Handler {
 	calls := http.NewServeMux()
+	calls.HandleFunc("GET /server", func(w http.ResponseWriter, r *http.Request) {
+		v, err := server.view(r.Context())
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		send(w, http.StatusOK, v)
+	})
 	// always is false for a code that is only for the setup.
 	give := func(w http.ResponseWriter, r *http.Request, always bool) error {
 		has, err := s.HasOwner(r.Context())
@@ -59,16 +69,43 @@ func control(s *people.Store) http.Handler {
 // AskCode asks the running panel for a new code. It also says if an owner
 // exists.
 func AskCode(ctx context.Context, runDir string) (code string, owner bool, err error) {
-	return ask(ctx, runDir, "/code")
+	return askCode(ctx, runDir, "/code")
 }
 
 // AskSetupCode is the same, but it gives no code if an owner exists.
 func AskSetupCode(ctx context.Context, runDir string) (code string, owner bool, err error) {
-	return ask(ctx, runDir, "/setup-code")
+	return askCode(ctx, runDir, "/setup-code")
 }
 
-func ask(ctx context.Context, runDir, path string) (code string, owner bool, err error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+func askCode(ctx context.Context, runDir, path string) (code string, owner bool, err error) {
+	status, text, err := ask(ctx, runDir, "POST", path)
+	if err != nil {
+		return "", false, err
+	}
+	var answer codeAnswer
+	if err := json.Unmarshal(text, &answer); err != nil || status != http.StatusOK {
+		return "", false, errors.Join(fmt.Errorf("the panel answered %d", status), err)
+	}
+	return answer.Code, answer.Owner, nil
+}
+
+// AskServer gives the JSON of GET /api/server, for scripts of the administrator.
+func AskServer(ctx context.Context, runDir string) ([]byte, error) {
+	status, text, err := ask(ctx, runDir, "GET", "/server")
+	switch {
+	case err != nil:
+		return nil, err
+	case status == http.StatusServiceUnavailable:
+		return nil, ErrNoHelper
+	case status != http.StatusOK:
+		return nil, fmt.Errorf("the panel answered %d", status)
+	}
+	return text, nil
+}
+
+// ask sends one question to the running panel.
+func ask(ctx context.Context, runDir, method, path string) (status int, text []byte, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second) // the panel can wait for the helper
 	defer cancel()
 	client := &http.Client{Transport: &http.Transport{
 		DisableKeepAlives: true,
@@ -76,20 +113,17 @@ func ask(ctx context.Context, runDir, path string) (code string, owner bool, err
 			return new(net.Dialer).DialContext(ctx, "unix", filepath.Join(runDir, controlSocket))
 		},
 	}}
-	r, err := http.NewRequestWithContext(ctx, "POST", "http://panel"+path, nil)
+	r, err := http.NewRequestWithContext(ctx, method, "http://panel"+path, nil)
 	if err != nil {
-		return "", false, err
+		return 0, nil, err
 	}
 	a, err := client.Do(r)
 	if errors.Is(err, fs.ErrPermission) {
-		return "", false, ErrNotAdmin
+		return 0, nil, ErrNotAdmin
 	} else if err != nil {
-		return "", false, errors.Join(ErrNoPanel, err)
+		return 0, nil, errors.Join(ErrNoPanel, err)
 	}
 	defer a.Body.Close()
-	var answer codeAnswer
-	if err := json.NewDecoder(a.Body).Decode(&answer); err != nil || a.StatusCode != http.StatusOK {
-		return "", false, errors.Join(fmt.Errorf("the panel answered %d", a.StatusCode), err)
-	}
-	return answer.Code, answer.Owner, nil
+	text, err = io.ReadAll(a.Body)
+	return a.StatusCode, text, err
 }

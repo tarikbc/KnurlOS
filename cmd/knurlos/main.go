@@ -3,20 +3,25 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/tarikbc/KnurlOS/internal/gate"
+	"github.com/tarikbc/KnurlOS/internal/helper"
 	"github.com/tarikbc/KnurlOS/internal/panel"
+	"github.com/tarikbc/KnurlOS/internal/unit"
 	"github.com/tarikbc/KnurlOS/internal/welcome"
 	"github.com/tarikbc/KnurlOS/words"
 )
@@ -25,6 +30,7 @@ import (
 var version = "dev"
 
 const (
+	panelUser  = "knurlos"
 	runDir     = "/run/knurlos" // of the panel. The unit of the gate has no run folder of its own.
 	securePort = 443
 	plainPort  = 80
@@ -33,6 +39,8 @@ const (
 var (
 	gateFile  = "/etc/knurlos/gate.env" // systemd gives it to the gate
 	gateState = "/var/lib/knurlos-gate"
+
+	helperSocket = helper.Socket
 )
 
 type mode struct {
@@ -44,7 +52,7 @@ func modes() []mode {
 	return []mode{
 		{"panel", "run the panel (systemd starts this)", func(_, errs io.Writer) int {
 			return serve(errs, func(ctx context.Context) error {
-				return panel.Run(ctx, os.Getenv("STATE_DIRECTORY"), os.Getenv("RUNTIME_DIRECTORY"))
+				return panel.Run(ctx, os.Getenv("STATE_DIRECTORY"), os.Getenv("RUNTIME_DIRECTORY"), panel.Socket(helperSocket))
 			})
 		}},
 		{"gate", "open the panel to the home network (systemd starts this)", func(_, errs io.Writer) int {
@@ -59,8 +67,12 @@ func modes() []mode {
 				})
 			})
 		}},
+		{"helper", "read the disks, the apps and the jobs (systemd starts this)", func(_, errs io.Writer) int {
+			return serve(errs, runHelper)
+		}},
 		{"code", "make a code for the setup or for a forgotten password", code},
 		{"welcome", "show the address of the panel, and the code for the setup", showWelcome},
+		{"status", "show all that the panel knows about the server, as JSON", status},
 		{"version", "show the version", func(out, _ io.Writer) int {
 			fmt.Fprintln(out, version)
 			return 0
@@ -79,6 +91,22 @@ func serve(errs io.Writer, run func(context.Context) error) int {
 	return 0
 }
 
+func runHelper(ctx context.Context) error {
+	l, err := unit.Listener()
+	if err != nil {
+		return err
+	}
+	who, err := user.Lookup(panelUser)
+	if err != nil {
+		return err
+	}
+	id, err := strconv.ParseUint(who.Uid, 10, 32)
+	if err != nil {
+		return err
+	}
+	return helper.Run(ctx, l, uint32(id))
+}
+
 // gatePort is 443, or the value of KNURLOS_PORT.
 func gatePort(value string) (int, error) {
 	value = strings.TrimSpace(value)
@@ -92,13 +120,15 @@ func gatePort(value string) (int, error) {
 	return port, nil
 }
 
-// noCode says why there is no code, and gives the result of the command.
-func noCode(errs io.Writer, command string, err error) int {
+// noAnswer says why the panel gave no answer, and gives the result of the command.
+func noAnswer(errs io.Writer, command string, err error) int {
 	switch {
 	case errors.Is(err, panel.ErrNotAdmin):
 		fmt.Fprintln(errs, words.T("cli.noadmin", "command", "sudo knurlos "+command))
 	case errors.Is(err, panel.ErrNoPanel):
 		fmt.Fprintln(errs, words.T("cli.nopanel"))
+	case errors.Is(err, panel.ErrNoHelper):
+		fmt.Fprintln(errs, words.T("cli.nohelper"))
 	default:
 		fmt.Fprintln(errs, err)
 	}
@@ -108,7 +138,7 @@ func noCode(errs io.Writer, command string, err error) int {
 func code(out, errs io.Writer) int {
 	code, owner, err := panel.AskCode(context.Background(), cmp.Or(os.Getenv("RUNTIME_DIRECTORY"), runDir))
 	if err != nil {
-		return noCode(errs, "code", err)
+		return noAnswer(errs, "code", err)
 	}
 	fmt.Fprintln(out, words.T("cli.code", "code", code))
 	if owner {
@@ -119,12 +149,27 @@ func code(out, errs io.Writer) int {
 	return 0
 }
 
+// status is for scripts. The page gets the same.
+func status(out, errs io.Writer) int {
+	text, err := panel.AskServer(context.Background(), cmp.Or(os.Getenv("RUNTIME_DIRECTORY"), runDir))
+	if err != nil {
+		return noAnswer(errs, "status", err)
+	}
+	var lines bytes.Buffer
+	if err := json.Indent(&lines, bytes.TrimSpace(text), "", "  "); err != nil {
+		fmt.Fprintln(errs, err)
+		return 1
+	}
+	fmt.Fprintln(out, lines.String())
+	return 0
+}
+
 // showWelcome is the end of the installation. The owner can also type it later.
 func showWelcome(out, errs io.Writer) int {
 	ctx := context.Background()
 	code, _, err := panel.AskSetupCode(ctx, cmp.Or(os.Getenv("RUNTIME_DIRECTORY"), runDir))
 	if err != nil {
-		return noCode(errs, "welcome", err)
+		return noAnswer(errs, "welcome", err)
 	}
 	setting, err := welcome.PortSetting(gateFile)
 	if err != nil {

@@ -4,6 +4,7 @@ package screens
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/tarikbc/KnurlOS/internal/gate"
+	"github.com/tarikbc/KnurlOS/internal/look"
 	"github.com/tarikbc/KnurlOS/internal/panel"
 	"github.com/tarikbc/KnurlOS/internal/people"
 	"github.com/tarikbc/KnurlOS/web"
@@ -59,6 +61,7 @@ type site struct {
 	later  atomic.Int64 // seconds that the clock of the limiter is ahead
 	setups atomic.Int64 // requests for a new owner
 	server *http.Server
+	facts  atomic.Pointer[look.Facts]
 }
 
 func newSite(t *testing.T) *site {
@@ -109,7 +112,7 @@ func (s *site) startPanel() {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	h := panel.Handler(s.store, s.limit, web.Files())
+	h := panel.Handler(s.store, s.limit, panel.Source{Look: s.look}, web.Files())
 	s.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/setup" {
 			s.setups.Add(1)
@@ -121,6 +124,14 @@ func (s *site) startPanel() {
 }
 
 func (s *site) stopPanel() { s.server.Close() }
+
+// look gives the facts that the test wants, or no answer from the helper.
+func (s *site) look(context.Context) (look.Facts, error) {
+	if f := s.facts.Load(); f != nil {
+		return *f, nil
+	}
+	return look.Facts{}, errors.New("this server has no helper")
+}
 
 func (s *site) code() string {
 	s.t.Helper()

@@ -4,11 +4,13 @@ package vm
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/sha512"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash"
 	"io"
 	"net"
 	"net/http"
@@ -27,6 +29,12 @@ import (
 //
 //go:embed image.txt
 var images string
+
+// packages has the folder of the Debian packages in the first line, then the
+// SHA-256 and the name of each package.
+//
+//go:embed packages.txt
+var packages string
 
 // VM is a small server: 2 processors, 2 GB of memory. It has no way to the
 // internet, but the test can reach it.
@@ -53,6 +61,7 @@ func Start(t *testing.T, arch string) *VM {
 	v := &VM{t: t, arch: arch, dir: dir, ports: map[int]int{22: 0, 80: 0, 443: 0, 8443: 0}}
 	v.tool("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", v.file("key"))
 	v.tool("qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", base, v.file("disk.qcow2"))
+	v.tool("qemu-img", "create", "-q", "-f", "raw", v.file("nvme.img"), "64M")
 	key, err := os.ReadFile(v.file("key.pub"))
 	if err != nil {
 		t.Fatal(err)
@@ -100,6 +109,8 @@ func (v *VM) Start() {
 		"-qmp", "unix:" + v.file("qmp.sock") + ",server=on,wait=off",
 		"-drive", "if=virtio,format=qcow2,file=" + v.file("disk.qcow2"),
 		"-drive", "if=virtio,format=raw,readonly=on,file.driver=vvfat,file.label=cidata,file.dir=" + v.file("cidata"),
+		// This one can say its health.
+		"-drive", "if=none,id=nvme,format=raw,file=" + v.file("nvme.img"), "-device", "nvme,drive=nvme,serial=TEST-1",
 		"-netdev", "user,id=cable,restrict=on" + forwards, "-device", "virtio-net-pci,netdev=cable,romfile=",
 	}
 	if firmware != "" {
@@ -199,6 +210,36 @@ func (v *VM) ssh(command string) *exec.Cmd {
 		"debian@127.0.0.1", command)
 }
 
+// Packages gives packages of Debian to apt in the machine, as Debian itself does it
+// on a server with internet.
+func (v *VM) Packages(names ...string) {
+	v.t.Helper()
+	folder, list, _ := strings.Cut(packages, "\n")
+	v.must("sudo rm -f /etc/apt/sources.list /etc/apt/sources.list.d/* && sudo install -d -o debian /srv/debian")
+	for _, name := range names {
+		found := false
+		for line := range strings.Lines(list) {
+			f := strings.Fields(line)
+			if len(f) != 2 || !strings.HasPrefix(filepath.Base(f[1]), name+"_") || !strings.HasSuffix(f[1], "_"+v.arch+".deb") && !strings.HasSuffix(f[1], "_all.deb") {
+				continue
+			}
+			path, err := fetch(folder+f[1], f[0])
+			if err == nil {
+				err = v.Copy(path, "/srv/debian/"+filepath.Base(path))
+			}
+			if err != nil {
+				v.t.Fatal(err)
+			}
+			found = true
+		}
+		if !found {
+			v.t.Fatalf("packages.txt has no %s for %s", name, v.arch)
+		}
+	}
+	v.must(`cd /srv/debian && for f in *.deb; do dpkg-deb -f $f && echo "Filename: ./$f" && echo "Size: $(stat -c %s $f)" && echo "SHA256: $(sha256sum $f | cut -d' ' -f1)" && echo; done >Packages &&
+		echo 'deb [trusted=yes] file:/srv/debian ./' | sudo tee /etc/apt/sources.list && sudo apt-get update`)
+}
+
 // Port is the port on this computer that leads to a port of the machine.
 func (v *VM) Port(guest int) int { return v.ports[guest] }
 
@@ -226,10 +267,8 @@ func (v *VM) explain() {
 
 var download sync.Mutex
 
-// image gives the path of the Debian image. It comes from Debian one time.
+// image gives the path of the Debian image.
 func image(arch string) (string, error) {
-	download.Lock()
-	defer download.Unlock()
 	folder, list, _ := strings.Cut(images, "\n")
 	var sum, name string
 	for line := range strings.Lines(list) {
@@ -240,24 +279,31 @@ func image(arch string) (string, error) {
 	if name == "" {
 		return "", fmt.Errorf("image.txt has none for %s", arch)
 	}
+	return fetch(folder+name, sum)
+}
+
+// fetch gives the path of a file from Debian, which comes from there one time.
+func fetch(address, sum string) (string, error) {
+	download.Lock()
+	defer download.Unlock()
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(home, ".cache", "knurlos", name)
+	path := filepath.Join(home, ".cache", "knurlos", filepath.Base(address))
 	if check(path, sum) == nil {
 		return path, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
 	}
-	a, err := http.Get(folder + name)
+	a, err := http.Get(address)
 	if err != nil {
 		return "", err
 	}
 	defer a.Body.Close()
 	if a.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%s%s: %s", folder, name, a.Status)
+		return "", fmt.Errorf("%s: %s", address, a.Status)
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), "new-")
 	if err != nil {
@@ -283,12 +329,12 @@ func check(path, sum string) error {
 		return err
 	}
 	defer f.Close()
-	h := sha512.New()
+	h := map[int]func() hash.Hash{64: sha256.New, 128: sha512.New}[len(sum)]()
 	if _, err := io.Copy(h, f); err != nil {
 		return err
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
-		return fmt.Errorf("the SHA-512 is %s and not %s", got, sum)
+		return fmt.Errorf("the checksum is %s and not %s", got, sum)
 	}
 	return nil
 }

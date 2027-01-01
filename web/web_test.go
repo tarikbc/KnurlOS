@@ -15,6 +15,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/tarikbc/KnurlOS/internal/judge"
 	"github.com/tarikbc/KnurlOS/words"
 )
 
@@ -192,8 +193,10 @@ func TestWords(t *testing.T) {
 	look("src", ".html", regexp.MustCompile(`\{\{t:([^}]+)\}\}`))
 	look("../cmd", ".go", regexp.MustCompile(`words\.T\("([^"]+)"`))
 	look("../internal", ".go", regexp.MustCompile(`words\.T\("([^"]+)"`))
+	// A finding of the judge names its texts by its key.
+	finding := regexp.MustCompile(`^(` + strings.ReplaceAll(strings.Join(judge.Keys, "|"), ".", `\.`) + `)\.(title|text|do|safe|more|unknown|rest|free)(\.one)?$|^what\.`)
 	for key := range all {
-		if !used[key] {
+		if !used[key] && !finding.MatchString(key) {
 			t.Errorf("nobody uses %q", key)
 		}
 	}

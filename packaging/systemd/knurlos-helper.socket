@@ -1,0 +1,13 @@
+[Unit]
+Description=KnurlOS helper: the panel asks here about the disks and the apps
+Documentation=https://github.com/tarikbc/KnurlOS
+
+# The helper starts with the first question and ends some minutes after the last one.
+[Socket]
+ListenStream=/run/knurlos-helper.sock
+SocketUser=knurlos
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

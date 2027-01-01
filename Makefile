@@ -60,7 +60,7 @@ vm:
 	$(MAKE) deb DEBS=build/old DEB_VERSION=0.0.1~1
 	$(MAKE) deb DEBS=build/new DEB_VERSION=0.0.1~2
 	ARCH=$(ARCH) DEB=$$(ls $(CURDIR)/build/old/*_$(ARCH).deb) DEB_NEWER=$$(ls $(CURDIR)/build/new/*_$(ARCH).deb) \
-		go -C test test -v -count=1 -timeout 20m ./vm -run '$(or $(RUN),TestInstall)'
+		go -C test test -v -count=1 -timeout 20m ./vm -run '$(or $(RUN),TestInstall|TestLook)'
 
 # What the panel uses when nobody uses it. This takes 13 minutes.
 weight:

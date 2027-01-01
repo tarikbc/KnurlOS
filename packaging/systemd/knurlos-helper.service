@@ -1,0 +1,40 @@
+# The only part that runs as root, because only root can ask the disks and the
+# apps. It only looks. It has no network, and only the panel can reach it.
+[Unit]
+Description=KnurlOS helper: reads the disks, the apps and the jobs
+Documentation=https://github.com/tarikbc/KnurlOS
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/knurlos helper
+Slice=knurlos.slice
+MemoryMax=64M
+
+# Questions to a SATA disk need SYS_RAWIO, to an NVMe disk SYS_ADMIN.
+CapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN CAP_DAC_READ_SEARCH
+DevicePolicy=closed
+DeviceAllow=block-* rw
+DeviceAllow=char-nvme rw
+RestrictAddressFamilies=AF_UNIX
+PrivateNetwork=yes
+ProtectHostname=yes
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+# to see how full /home is
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
