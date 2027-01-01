@@ -392,18 +392,16 @@ func toolsReady() error {
 // Check only this set. An absent or incomplete result is never permission
 // to mount a degraded volume.
 func mountCandidate(ctx context.Context, cfg unlock.Config) (string, error) {
-	names := []string{"device", "scan"}
+
 	var numbers []int
 	for _, m := range cfg.Members {
 		if !mappingMatches(m) {
 			return "", errBinding
 		}
 		numbers = append(numbers, m.Number)
-		names = append(names, mapped(m.Number))
+
 	}
-	if err := tool(ctx, btrfs, names...); err != nil {
-		return "", errors.New("device_scan")
-	}
+
 	if err := waitUdev(ctx); err != nil {
 		return "", err
 	}
