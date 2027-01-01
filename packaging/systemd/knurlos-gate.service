@@ -7,6 +7,7 @@ After=network.target knurlos-panel.service
 StartLimitIntervalSec=0
 
 [Service]
+LimitCORE=0
 Type=notify
 ExecStart=/usr/bin/knurlos gate
 Slice=knurlos.slice

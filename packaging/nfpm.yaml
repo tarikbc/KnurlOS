@@ -17,6 +17,9 @@ depends:
   - init-system-helpers
   - smartmontools
   - ca-certificates
+suggests:
+  - cryptsetup-bin
+  - btrfs-progs
 contents:
   - src: ${OUT}/knurlos
     dst: /usr/bin/knurlos

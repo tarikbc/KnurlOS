@@ -1,0 +1,35 @@
+[Unit]
+Description=KnurlOS disk operation
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/knurlos open
+Slice=knurlos.slice
+LimitCORE=0
+MemoryMax=640M
+MemorySwapMax=0
+RuntimeDirectory=knurlos-open
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+StateDirectory=knurlos-open
+StateDirectoryMode=0700
+RuntimeMaxSec=6min
+TimeoutStopSec=10
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_IPC_LOCK CAP_MKNOD CAP_SYS_RAWIO
+DevicePolicy=closed
+DeviceAllow=block-* rw
+DeviceAllow=/dev/mapper/control rw
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes

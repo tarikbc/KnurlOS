@@ -1,0 +1,10 @@
+[Unit]
+Description=KnurlOS disk operation for the root helper
+
+[Socket]
+ListenStream=/run/knurlos-open.sock
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

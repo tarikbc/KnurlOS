@@ -43,19 +43,20 @@ type Member struct {
 func (m Member) mapper() string { return fmt.Sprintf("knurl-%d", m.Number) }
 
 type Plan struct {
-	Revision string    `json:"revision,omitempty"`
-	Boot     look.Boot `json:"boot"`
-	State    string    `json:"state"`
-	Members  []Member  `json:"members,omitempty"`
-	Missing  int       `json:"missing,omitempty"`
-	Degraded bool      `json:"degraded,omitempty"`
-	Units    []string  `json:"units,omitempty"`
-	Recovery string    `json:"recovery,omitempty"`
-	Mounted  bool      `json:"mounted,omitempty"`
-	ReadOnly bool      `json:"readOnly,omitempty"`
-	Config   Config    `json:"-"`
-	proof    string
-	mirror   bool
+	Operation *Progress `json:"operation,omitempty"`
+	Revision  string    `json:"revision,omitempty"`
+	Boot      look.Boot `json:"boot"`
+	State     string    `json:"state"`
+	Members   []Member  `json:"members,omitempty"`
+	Missing   int       `json:"missing,omitempty"`
+	Degraded  bool      `json:"degraded,omitempty"`
+	Units     []string  `json:"units,omitempty"`
+	Recovery  string    `json:"recovery,omitempty"`
+	Mounted   bool      `json:"mounted,omitempty"`
+	ReadOnly  bool      `json:"readOnly,omitempty"`
+	Config    Config    `json:"-"`
+	proof     string
+	mirror    bool
 }
 
 var uuid = regexp.MustCompile("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")

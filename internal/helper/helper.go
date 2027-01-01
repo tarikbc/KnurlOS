@@ -178,10 +178,18 @@ func newHelper(r readers) *helper {
 func (h *helper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch {
+	case path == "/open" && h.read.root == "/":
+		openRequest(w, r, false)
 	case path == "/unlock" && r.Method == http.MethodGet:
 		ctx, cancel := context.WithTimeout(r.Context(), groupTime)
 		defer cancel()
-		p, err := unlock.Discover(ctx, h.read.root)
+		var p unlock.Plan
+		var err error
+		if h.read.root == "/" {
+			p, err = unlock.Status(ctx)
+		} else {
+			p, err = unlock.Discover(ctx, h.read.root)
+		}
 		if err != nil {
 			p = unlock.Plan{State: "unknown"}
 		}
