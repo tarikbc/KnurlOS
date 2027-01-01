@@ -57,6 +57,7 @@ var Keys = []string{
 	"raid.copying", "storage.faults", "disk.old", "disk.hot", "memory.full",
 	"apps.off", "app.failing", "app.stopped", "app.sick",
 	"job.failed", "job.skipped", "job.late", "job.stopped", "service.failed",
+	"address.unreachable", "address.ended", "address.ends",
 }
 
 const (
@@ -96,10 +97,14 @@ func Judge(f look.Facts, known []Known, now time.Time) []Finding {
 	if len(c.all) == 0 && len(c.asleep) > 0 {
 		c.add("asleep", "", "", nil, "what", strings.Join(c.asleep, ","))
 	}
-	slices.SortStableFunc(c.all, func(a, b Finding) int {
+	sortFindings(c.all)
+	return c.all
+}
+
+func sortFindings(all []Finding) {
+	slices.SortStableFunc(all, func(a, b Finding) int {
 		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(slices.Index(Keys, a.Key), slices.Index(Keys, b.Key)))
 	})
-	return c.all
 }
 
 func rank(f Finding) int {

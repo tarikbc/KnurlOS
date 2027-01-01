@@ -3,6 +3,8 @@ module github.com/tarikbc/KnurlOS
 go 1.27
 
 require (
+	github.com/libdns/cloudflare v0.2.2
+	github.com/libdns/libdns v1.1.1
 	golang.org/x/crypto v0.62.0
 	modernc.org/sqlite v1.64.0
 )

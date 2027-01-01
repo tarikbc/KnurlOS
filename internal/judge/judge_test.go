@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tarikbc/KnurlOS/internal/address"
 	"github.com/tarikbc/KnurlOS/internal/look"
 	"github.com/tarikbc/KnurlOS/words"
 )
@@ -755,6 +756,7 @@ func TestFindingsHaveWords(t *testing.T) {
 	place := regexp.MustCompile(`\{(\w+)\}`)
 	forms := map[string][]string{
 		"disk.gone": {"safe", "lost"}, "disk.failing": {"before"}, "disk.old": {"before"}, "raid.missing": {"more", "unknown", "lost"}, "raid.copying": {"more", "unknown"}, "storage.gone": {"other"}, "memory.full": {"rest", "free"},
+		"address.ended": {"other"}, "address.unreachable": {"unknown", "other"},
 	}
 	values := map[string]string{
 		"looking": "what", "unseen": "what", "disk.gone": "disk serial date size", "raid.missing": "storage n", "storage.gone": "storage date",
@@ -762,6 +764,7 @@ func TestFindingsHaveWords(t *testing.T) {
 		"storage.faults": "disk n", "disk.old": "disk n date", "disk.hot": "disk temp limit", "memory.full": "name size",
 		"app.failing": "app n", "app.stopped": "app time", "app.sick": "app",
 		"job.failed": "job time", "job.late": "job time every", "job.stopped": "job", "service.failed": "service",
+		"address.ends": "date why", "address.ended": "date why", "address.unreachable": "network why",
 	}
 	for _, key := range Keys {
 		parts := append([]string{"title", "text"}, forms[key]...)
@@ -785,9 +788,82 @@ func TestFindingsHaveWords(t *testing.T) {
 			t.Errorf("no words for one %s", kind)
 		}
 	}
+	whats := []string{"address"}
 	for _, g := range groups {
-		if words.T("what."+g.what) == "what."+g.what {
-			t.Errorf("no words for %s", g.what)
+		whats = append(whats, g.what)
+	}
+	for _, what := range whats {
+		if words.T("what."+what) == "what."+what {
+			t.Errorf("no words for %s", what)
+		}
+	}
+}
+
+func TestAddress(t *testing.T) {
+	ready := address.Status{Domain: "nas.example.net", Reach: "private", Private: true, Network: "Tailscale", Step: "done", Until: now.Add(60 * day)}
+	for _, c := range []struct {
+		name   string
+		change func(*address.Status)
+		want   string
+	}{
+		{"all is well", func(*address.Status) {}, ""},
+		{"no address", func(s *address.Status) { *s = address.Status{Private: true, Network: "Tailscale"} }, ""},
+		{"the owner makes it now", func(s *address.Status) { s.Step, s.Problem, s.Until = "proof", "proof_failed", time.Time{} }, ""},
+		{"no new certificate, and time is left", func(s *address.Status) { s.Problem, s.Until = "no_internet", now.Add(10*day) }, ""},
+		{"no new certificate, and it is near", func(s *address.Status) { s.Problem, s.Until = "no_internet", now.Add(10*day-time.Second) },
+			"address.ends warn date=" + at(-10*day+time.Second) + " domain=nas.example.net why=no_internet"},
+		{"the company wants us to wait", func(s *address.Status) { s.Problem, s.Until, s.Next = "limit", now.Add(day), now.Add(3*time.Hour) },
+			"address.ends warn date=" + at(-day) + " domain=nas.example.net next=" + at(-3*time.Hour) + " why=limit"},
+		{"a certificate for 6 days", func(s *address.Status) { s.Until = now.Add(2 * day) }, ""},
+		{"it ended", func(s *address.Status) { s.Problem, s.Until = "token_wrong", now.Add(-time.Second) },
+			"address.ended warn date=" + at(time.Second) + " domain=nas.example.net why=token_wrong"},
+		{"the server was off for months", func(s *address.Status) { s.Until = now.Add(-day) }, "address.ended warn date=" + at(day) + " form=other"},
+		{"the private network is off", func(s *address.Status) { s.Lost, s.Private = "network", false }, "address.unreachable warn network=Tailscale"},
+		{"a network without a name", func(s *address.Status) { s.Lost, s.Private, s.Network = "network", false, "" }, "address.unreachable warn form=unknown"},
+		{"the name leads to another place", func(s *address.Status) { s.Lost, s.To = "name_taken", "203.0.113.5" },
+			"address.unreachable warn domain=nas.example.net form=other to=203.0.113.5 why=name_taken"},
+	} {
+		s := ready
+		c.change(&s)
+		if got := short(Address(s, now)); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.name, got, c.want)
+		}
+	}
+	// The words of a problem can name the domain.
+	s := ready
+	s.Problem, s.Until = "zone_missing", now.Add(day)
+	if got := Address(s, now); len(got) != 1 || got[0].Values["domain"] != "nas.example.net" {
+		t.Errorf("%+v", got)
+	}
+}
+
+// The findings of two sources are one list, as if they had one source.
+func TestJoin(t *testing.T) {
+	old := address.Status{Domain: "nas.example.net", Step: "done", Problem: "no_internet", Until: now.Add(day)}
+	keys := func(all []Finding) string {
+		var keys []string
+		for _, f := range all {
+			keys = append(keys, f.Key+" "+f.Values["what"])
+		}
+		return strings.Join(keys, ",")
+	}
+	reading := func(f *look.Facts, _ *[]Known) { f.Memory.Problem = look.Reading }
+	unread := func(f *look.Facts, _ *[]Known) { f.Memory.Problem = look.Unreadable }
+	failed := func(f *look.Facts, _ *[]Known) { f.Services.Values = []string{"smbd"} }
+	for _, c := range []struct {
+		name string
+		got  []Finding
+		want string
+	}{
+		{"nothing", Join(judged(), nil), ""},
+		{"in order", Join(judged(pull("b"), failed), Address(old, now)), "disk.gone ,service.failed ,address.ends "},
+		{"the first look", Join(judged(reading), nil), "looking memory"},
+		{"the first look, and a fault", Join(judged(reading), Address(old, now)), "address.ends "},
+		{"one thing that nobody sees", Join(judged(), Unseen("address")), "unseen address"},
+		{"two things that nobody sees", Join(judged(unread), Unseen("address")), "unseen memory,address"},
+	} {
+		if c.got == nil || keys(c.got) != c.want {
+			t.Errorf("%s: %q, want %q", c.name, keys(c.got), c.want)
 		}
 	}
 }

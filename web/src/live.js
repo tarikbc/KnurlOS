@@ -4,7 +4,7 @@ import {call} from './api.js'
 import {lost} from './form.js'
 import {moment, setClock} from './format.js'
 
-const often = 10e3, soon = 3e3 // between two questions, and after one without an answer
+const each = 10e3, soon = 3e3 // between two questions, and after one without an answer
 const patience = 25e3          // an older answer says nothing about now
 const oneTry = 12e3, wakes = 8e3
 
@@ -14,7 +14,7 @@ let last = 0, mark = 0         // when it came, by the clock and by performance.
 let fault = null               // the bad answer after it
 let waits = 0                  // since when we wait for an answer, by performance.now()
 let question = null, round = 0 // an answer to an old question does not count
-let next, beat
+let next, beat, quick
 
 const visible = () => document.visibilityState == 'visible'
 
@@ -59,7 +59,7 @@ export function ask(fresh) {
       fault = null
       waits = 0
     } else fault = answer
-    plan(answer.ok ? often : soon)
+    plan(answer.ok ? each : soon)
     frame.draw()
     return answer.ok
   })
@@ -70,6 +70,18 @@ function plan(ms) {
   if (visible()) next = setTimeout(ask, ms)
 }
 
+// often asks only for the safe address, while the gate works on it.
+export function often(yes) {
+  if (!yes) return quick = clearTimeout(quick)
+  quick ??= setTimeout(async () => {
+    const answer = visible() && await call('/api/address', null, oneTry)
+    quick = undefined
+    if (!frame || !server) return
+    if (answer.ok) server.address = answer.data
+    frame.draw()
+  }, 2000)
+}
+
 // look starts and stops with the eyes of the person.
 function look() {
   clearTimeout(next)
@@ -77,7 +89,7 @@ function look() {
   if (!frame || !visible()) return
   beat = setInterval(() => frame.tick(), 1000)
   const age = since()
-  if (age < often) return plan(often - age)
+  if (age < each) return plan(each - age)
   // A question from before the sleep may never get an answer.
   fault = null
   waits = 0
@@ -95,6 +107,7 @@ export function stop() {
   frame = server = fault = question = null
   last = waits = 0
   round++
+  often(false)
   look()
 }
 

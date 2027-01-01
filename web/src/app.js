@@ -29,6 +29,7 @@ function draw(way = '', extra) {
 // panel is what the screens can do.
 const panel = {
   code: '', name: '', // what the owner typed in the setup
+  cameIn: true,       // the page came for the person who is here now, so nobody signed in after it
 
   open(view) {
     history.pushState({view}, '')
@@ -45,6 +46,7 @@ const panel = {
   enter(next, way = 'forward', extra) {
     changes++
     state = next
+    panel.cameIn = false
     panel.code = panel.name = ''
     history.replaceState(null, '')
     draw(way, extra)
@@ -78,6 +80,7 @@ const panel = {
       // A person who types keeps the form. It shows the problem when they send it.
       if (!state || isLost) panel.fail(answer)
     } else if (isLost || !same(state, answer.data)) {
+      if (state) panel.cameIn = false
       state = answer.data
       draw()
     }

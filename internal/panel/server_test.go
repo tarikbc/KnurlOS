@@ -342,8 +342,8 @@ func TestAskServer(t *testing.T) {
 	}
 }
 
-// Socket is what the real panel uses.
-func TestSocket(t *testing.T) {
+// Sockets is what the real panel uses.
+func TestSockets(t *testing.T) {
 	path := filepath.Join(start(t).run, "helper.sock")
 	l, err := net.Listen("unix", path)
 	if err != nil {
@@ -358,7 +358,10 @@ func TestSocket(t *testing.T) {
 	})}
 	go h.Serve(l)
 	defer h.Close()
-	source := Socket(path)
+	source := Sockets(path, filepath.Join(filepath.Dir(path), "none.sock"))
+	if _, err := source.Address.Status(t.Context()); err == nil {
+		t.Error("no gate, and no error")
+	}
 	if f, err := source.Look(t.Context()); err != nil || f.Host != "nas" {
 		t.Errorf("%v %+v", err, f)
 	}

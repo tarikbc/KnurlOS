@@ -206,6 +206,42 @@ func TestInstall(t *testing.T) {
 			}
 			v.must(open + "panel.sock") // the way that it needs
 		}},
+		{"the panel sets the safe address, and cannot read the token again", func(t *testing.T) {
+			as := "sudo systemd-run -q --pipe --wait -p User=knurlos -p SupplementaryGroups=knurlos-gate "
+			if out, err := v.Run(as + "ls /var/lib/knurlos-gate"); err == nil || !strings.Contains(out, "Permission denied") {
+				t.Errorf("the folder of the gate: %v\n%s", err, out)
+			}
+			if out, err := v.Run("curl -s --unix-socket /run/knurlos-gate/control.sock http://gate/address"); err == nil {
+				t.Errorf("another user can ask the gate:\n%s", out)
+			}
+			phone.want("GET", "/api/address", nil, 200, `"private":false`)
+			want := map[string]string{"domain": "nas.example.net", "token": "secret-4711", "reach": "home", "password": password}
+			phone.want("POST", "/api/address", want, 204, "")
+			state := func(part string) {
+				t.Helper()
+				for end := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
+					_, text, err := phone.call("GET", "/api/address", nil)
+					if strings.Contains(text, part) {
+						return
+					}
+					if time.Now().After(end) {
+						t.Fatalf("no %s: %v %s", part, err, text)
+					}
+				}
+			}
+			state(`"problem":"no_internet"`) // this machine has none
+			if files := v.must("sudo stat -c '%n %a %U' /var/lib/knurlos-gate/setting.json"); files != "/var/lib/knurlos-gate/setting.json 600 knurlos-gate\n" {
+				t.Errorf("the file with the token: %s", files)
+			}
+			v.must("sudo systemctl restart knurlos-gate")
+			state(`"domain":"nas.example.net"`)
+			if log := v.must("sudo journalctl -q --no-pager"); strings.Contains(log, "secret-4711") {
+				t.Error("the token is in the log")
+			}
+			phone.want("POST", "/api/address/stop", map[string]string{"password": password}, 200, `"left":[]`)
+			v.must("sudo test ! -e /var/lib/knurlos-gate/setting.json")
+			phone.wantPerson("João")
+		}},
 		{"the panel comes back after a crash", func(t *testing.T) {
 			killed := make(chan error, 1)
 			go func() {

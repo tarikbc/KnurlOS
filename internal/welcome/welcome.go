@@ -14,7 +14,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,7 +27,6 @@ const (
 	securePort = 443
 	otherPort  = 8443
 	width      = 78
-	addrsMax   = 3
 )
 
 var (
@@ -169,67 +167,4 @@ func PortSetting(file string) (value string, err error) {
 		}
 	}
 	return value, nil
-}
-
-type card struct {
-	name  string
-	flags net.Flags
-	addrs []netip.Addr
-}
-
-// HomeAddresses are the addresses that a phone at home can open.
-func HomeAddresses() ([]netip.Addr, error) {
-	all, err := net.Interfaces()
-	if err != nil {
-		return nil, err
-	}
-	var cards []card
-	for _, i := range all {
-		c := card{name: i.Name, flags: i.Flags}
-		list, err := i.Addrs()
-		if err != nil {
-			continue // the card went away
-		}
-		for _, a := range list {
-			if p, err := netip.ParsePrefix(a.String()); err == nil {
-				c.addrs = append(c.addrs, p.Addr().Unmap())
-			}
-		}
-		cards = append(cards, c)
-	}
-	return homeAddresses(cards), nil
-}
-
-// inside are network cards that exist only in the server, for containers and
-// virtual machines.
-var inside = []string{"docker", "br-", "veth", "virbr", "podman", "cni", "lxc"}
-
-func homeAddresses(cards []card) []netip.Addr {
-	var v4, private, others []netip.Addr
-	for _, c := range cards {
-		// A private network such as Tailscale is point to point. The first visit
-		// comes from home.
-		if c.flags&net.FlagRunning == 0 || c.flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 ||
-			slices.ContainsFunc(inside, func(p string) bool { return strings.HasPrefix(c.name, p) }) {
-			continue
-		}
-		for _, a := range c.addrs {
-			switch {
-			case a.IsLinkLocalUnicast(): // a browser cannot open it
-			case a.Is4():
-				v4 = append(v4, a)
-			case a.IsPrivate():
-				private = append(private, a)
-			default:
-				others = append(others, a)
-			}
-		}
-	}
-	switch {
-	case len(v4) > 0:
-		return v4[:min(len(v4), addrsMax)]
-	case len(private) > 0:
-		return private[:1]
-	}
-	return others[:min(len(others), 1)]
 }

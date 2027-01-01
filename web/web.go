@@ -39,8 +39,9 @@ var types = map[string]string{
 const (
 	// Only our own files run. This also stops a script that somebody puts into a name.
 	security = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; " +
-		"connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
-	forever = "public, max-age=31536000, immutable" // each version has its own folder
+		ownAddress + "; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	ownAddress = "connect-src 'self'"
+	forever    = "public, max-age=31536000, immutable" // each version has its own folder
 
 	// loadAgain is for a page that a browser kept from before an update. The time
 	// stops a circle.
@@ -53,7 +54,8 @@ type file struct {
 }
 
 // Handler serves the screens. It reads them one time and keeps them in memory.
-func Handler(files fs.FS) http.Handler {
+// also gives the other addresses that the page may ask. It can be nil.
+func Handler(files fs.FS, also func(*http.Request) []string) http.Handler {
 	all := map[string]file{}
 	fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
 		kind := types[path.Ext(name)]
@@ -100,9 +102,13 @@ func Handler(files fs.FS) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		h.Set("Cache-Control", "no-cache")
 		if r.URL.Path != "/" {
 			h.Set("Cache-Control", forever)
+		} else {
+			h.Set("Cache-Control", "no-cache")
+			if also != nil {
+				h.Set("Content-Security-Policy", strings.Replace(security, ownAddress, strings.Join(append([]string{ownAddress}, also(r)...), " "), 1))
+			}
 		}
 		h.Set("Content-Type", f.kind)
 		data := f.data

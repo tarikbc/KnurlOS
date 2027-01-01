@@ -18,11 +18,13 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/tarikbc/KnurlOS/internal/address"
 	"github.com/tarikbc/KnurlOS/internal/unit"
 	"github.com/tarikbc/KnurlOS/words"
 )
@@ -34,15 +36,18 @@ const (
 )
 
 // Config says where the gate finds things. Port is for HTTPS. PlainPort only
-// sends people to HTTPS.
+// sends people to HTTPS. In RunDir the panel finds the socket for the safe address.
 type Config struct {
-	StateDir, PanelSocket string
-	Port, PlainPort       int
+	StateDir, RunDir, PanelSocket string
+	Port, PlainPort               int
+	Address                       address.Config // its folder is StateDir
 }
 
 type gate struct {
 	secure, plain net.Listener // plain is nil when its port is in use
 	certs         *certificates
+	address       *address.Address
+	run           string
 	proxy         http.Handler
 	allowed       func(netip.Addr) bool
 }
@@ -60,8 +65,11 @@ func newGate(cfg Config) (*gate, error) {
 	if cfg.StateDir == "" {
 		return nil, errors.New("the gate needs STATE_DIRECTORY, which systemd sets")
 	}
+	cfg.Address.Dir = cfg.StateDir
 	g := &gate{
 		certs:   &certificates{dir: cfg.StateDir, now: time.Now},
+		address: address.New(cfg.Address),
+		run:     cfg.RunDir,
 		proxy:   newProxy(cfg.PanelSocket),
 		allowed: allowedNow,
 	}
@@ -80,7 +88,7 @@ func (g *gate) serve(ctx context.Context) error {
 	quiet := log.New(noHandshakes{}, "", 0)
 	secure := &http.Server{
 		Handler: g.proxy, ErrorLog: quiet, ReadHeaderTimeout: headerTime, IdleTimeout: idleTime,
-		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: g.certs.get},
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: g.certificate},
 	}
 	servers := []*http.Server{secure}
 	ended := make(chan error, 2)
@@ -96,6 +104,19 @@ func (g *gate) serve(ctx context.Context) error {
 		return err
 	}
 	go func() { ended <- secure.ServeTLS(&homeOnly{g.secure, g.allowed}, "", "") }()
+	work, stop := context.WithCancel(ctx)
+	worked := make(chan struct{})
+	go func() { g.address.Run(work); close(worked) }()
+	defer func() { // it deletes its proof at the company of the domain, if there is one
+		stop()
+		select {
+		case <-worked:
+		case <-time.After(stopTime):
+		}
+	}()
+	if control := g.control(); control != nil {
+		servers = append(servers, control)
+	}
 	if err := unit.Ready(); err != nil {
 		slog.Warn("systemd does not hear us", "error", err)
 	}
@@ -113,6 +134,32 @@ func (g *gate) serve(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// certificate gives the one of the safe address for its names, and our own one for
+// all others.
+func (g *gate) certificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	if c := g.address.Certificate(hello.ServerName); c != nil {
+		return c, nil
+	}
+	return g.certs.get(hello)
+}
+
+// control answers the panel. Without it the gate is open, but nobody can set the
+// safe address.
+func (g *gate) control() *http.Server {
+	err := errors.New("the gate needs RUNTIME_DIRECTORY, which systemd sets")
+	var l net.Listener
+	if g.run != "" {
+		l, err = unit.Listen(filepath.Join(g.run, address.SocketName), 0o660)
+	}
+	if err != nil {
+		slog.Error("the panel cannot ask for the safe address", "error", err)
+		return nil
+	}
+	s := &http.Server{Handler: address.Handler(g.address), ReadHeaderTimeout: headerTime, IdleTimeout: idleTime}
+	go s.Serve(l)
+	return s
 }
 
 // homeOnly closes connections from the internet before we read or send a byte.

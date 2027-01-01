@@ -34,7 +34,8 @@ import (
 var chrome context.Context // one browser for all tests
 
 func TestMain(m *testing.M) {
-	options := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.IgnoreCertErrors, chromedp.Flag("lang", "en-US"))
+	options := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.IgnoreCertErrors, chromedp.Flag("lang", "en-US"),
+		chromedp.Flag("host-resolver-rules", names))
 	if path := os.Getenv("CHROME"); path != "" {
 		options = append(options, chromedp.ExecPath(path))
 	}
@@ -50,6 +51,10 @@ func TestMain(m *testing.M) {
 	stop()
 	os.Exit(code)
 }
+
+// names is what the browser finds for the safe addresses of the tests. No test
+// asks the internet.
+const names = "MAP nas.example.net 127.0.0.1, MAP home.nas.example.net 127.0.0.1, MAP home.away.example.net 127.0.0.1, MAP *.example.net ~NOTFOUND"
 
 // site is one server.
 type site struct {
@@ -67,6 +72,8 @@ type site struct {
 	facts  atomic.Pointer[look.Facts]
 	lines  sync.Map     // the last lines, by "app:" or "job:" and the ID
 	slow   atomic.Int64 // milliseconds that the helper needs
+
+	address *safeAddress
 }
 
 func newSite(t *testing.T) *site {
@@ -76,7 +83,7 @@ func newSite(t *testing.T) *site {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	s := &site{t: t, socket: filepath.Join(dir, "panel.sock"), limit: people.NewLimiter()}
+	s := &site{t: t, socket: filepath.Join(dir, "panel.sock"), limit: people.NewLimiter(), address: &safeAddress{}}
 	s.with(aServer())
 	s.limit.Now = func() time.Time { return time.Now().Add(time.Duration(s.later.Load()) * time.Second) }
 	if s.store, err = people.Open(filepath.Join(dir, "panel.db")); err != nil {
@@ -120,7 +127,7 @@ func (s *site) startPanel() {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	h := panel.Handler(s.store, s.limit, panel.Source{Look: s.look, Log: s.log}, web.Files())
+	h := panel.Handler(s.store, s.limit, panel.Source{Look: s.look, Log: s.log, Address: s.address}, web.Files())
 	s.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/setup" {
 			s.setups.Add(1)

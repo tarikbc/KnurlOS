@@ -34,6 +34,7 @@ web:
 
 test: web
 	go test -race ./...
+	go -C test test -race -count=1 ./address
 
 # The screens in a real Chrome. PICTURES=/a/folder keeps a picture of each one.
 screens: web

@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tarikbc/KnurlOS/internal/file"
 )
 
 const (
@@ -90,38 +92,11 @@ func (c *certificates) make(now time.Time) (*tls.Certificate, error) {
 	keyFile := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: secret})
 	// If this fails, for example because the disk is full, the certificate still
 	// works until the next start.
-	if err := errors.Join(save(c.path("key.pem"), keyFile), save(c.path("cert.pem"), certFile)); err != nil {
+	if err := errors.Join(file.Save(c.path("key.pem"), keyFile), file.Save(c.path("cert.pem"), certFile)); err != nil {
 		slog.Error("the new certificate is not saved", "error", err)
 	}
 	pair, err := tls.X509KeyPair(certFile, keyFile)
 	return &pair, err
-}
-
-// save writes a new file and then gives it the name. After a power cut there is
-// the old file or the new one, never a half one.
-func save(path string, data []byte) (err error) {
-	f, err := os.CreateTemp(filepath.Dir(path), ".new-") // only we can read it
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			os.Remove(f.Name())
-		}
-	}()
-	_, err = f.Write(data)
-	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return err
-	}
-	if err = os.Rename(f.Name(), path); err != nil {
-		return err
-	}
-	d, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }
 
 // names gives the names of this server in the home network.
