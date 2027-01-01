@@ -251,6 +251,19 @@ func Change(ctx context.Context, p Plan, pass []byte) (Receipt, error) {
 			if real < 0 {
 				return Receipt{}, errBinding
 			}
+			if first != "" {
+				freshInventory, e := Scan(ctx, "/")
+				if e != nil {
+					return Receipt{}, e
+				}
+				i := slices.IndexFunc(freshInventory.Disks, func(v Disk) bool {
+					return v.ID == d.ID && v.UUID == d.UUID && v.MajorMinor == d.MajorMinor && v.DiskSeq == d.DiskSeq
+				})
+				if i < 0 {
+					return Receipt{}, errBinding
+				}
+				d = freshInventory.Disks[i]
+			}
 			f, e := PinManaged(ctx, d)
 			if e != nil {
 				return Receipt{}, e
@@ -294,6 +307,9 @@ func Change(ctx context.Context, p Plan, pass []byte) (Receipt, error) {
 			return Receipt{}, err
 		}
 		if first == "" {
+			if err = refreshMapping(ctx, fresh, cfg.Filesystem); err != nil {
+				return Receipt{}, err
+			}
 			closeMappings([]unlock.Identity{cfg.Members[change.Index]})
 		}
 		cfg.Members[change.Index] = fresh
@@ -323,17 +339,22 @@ func Change(ctx context.Context, p Plan, pass []byte) (Receipt, error) {
 	if err = checkpoint(ctx, "verifying", "profiles", 0, 92); err != nil {
 		return Receipt{}, err
 	}
+	if fresh.Number > 0 {
+		if err = refreshMapping(ctx, fresh, cfg.Filesystem); err != nil {
+			return Receipt{}, err
+		}
+	}
 	if waitUdev(ctx) != nil || tool(ctx, btrfs, "filesystem", "sync", unlock.MountPoint) != nil {
 		return Receipt{}, errVerify
 	}
 	if !profiles(cfg.Filesystem, change.Layout) {
-		return Receipt{}, errVerify
+		return Receipt{}, errors.New("profile_mismatch")
 	}
 	if first != "" {
 		if tool(ctx, "/usr/bin/umount", unlock.MountPoint) != nil {
 			return Receipt{}, errVerify
 		}
-		if tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options=noatime,nodev,nosuid", first, unlock.MountPoint) != nil {
+		if tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options=noatime,nodev,nosuid,x-systemd.device-bound=no", first, unlock.MountPoint) != nil {
 			return Receipt{}, errVerify
 		}
 		first = ""
@@ -366,4 +387,39 @@ func checkCapacity(ctx context.Context, fs string, l Layout) error {
 		return nil
 	}
 	return errVerify
+}
+
+// A mapped device may stay open throughout an add. In that case udev never
+// gets the close event that normally publishes the new Btrfs signature.
+// Notify only the already verified device-mapper node. The storage worker
+// keeps /sys read-only. No device path comes from the request.
+func refreshMapping(ctx context.Context, m unlock.Identity, fs string) error {
+	if !mappingMatches(m) || !diskUUID.MatchString(fs) {
+		return errBinding
+	}
+	real, err := filepath.EvalSymlinks(mapped(m.Number))
+	if err != nil {
+		return errBinding
+	}
+	kernel := filepath.Base(real)
+	if !strings.HasPrefix(kernel, "dm-") {
+		return errBinding
+	}
+	if _, err := strconv.ParseUint(strings.TrimPrefix(kernel, "dm-"), 10, 32); err != nil {
+		return errBinding
+	}
+	read := func() bool {
+		out, err := volumeTool(ctx, nil, nil, "/usr/bin/udevadm", "info", "--query=property", "--name", real)
+		return err == nil && strings.Contains("\n"+string(out)+"\n", "\nID_FS_UUID="+fs+"\n") && mappingMatches(m)
+	}
+	if read() {
+		return nil
+	}
+	if err = tool(ctx, "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--property=RuntimeMaxSec=15s", "--property=PrivateNetwork=yes", "/usr/bin/udevadm", "trigger", "--action=change", "--settle", "/sys/block/"+kernel); err != nil {
+		return errors.New("refresh_failed")
+	}
+	if !read() {
+		return errors.New("identity_pending")
+	}
+	return nil
 }

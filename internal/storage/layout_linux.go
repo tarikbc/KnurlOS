@@ -323,7 +323,7 @@ func createPlatform(ctx context.Context, p Plan, pass, paper []byte, layout Layo
 	if e != nil {
 		return e
 	}
-	if err := tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options=noatime,nodev,nosuid", candidate, unlock.MountPoint); err != nil {
+	if err := tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options=noatime,nodev,nosuid,x-systemd.device-bound=no", candidate, unlock.MountPoint); err != nil {
 		return errors.New("mount_failed")
 	}
 	mounted = true
