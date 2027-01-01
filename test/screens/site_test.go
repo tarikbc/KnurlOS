@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
+	"github.com/tarikbc/KnurlOS/internal/address"
 	"github.com/tarikbc/KnurlOS/internal/gate"
 	"github.com/tarikbc/KnurlOS/internal/helper"
 	"github.com/tarikbc/KnurlOS/internal/look"
@@ -96,32 +98,59 @@ func newSite(t *testing.T) *site {
 	s.store.Now = func() time.Time { return clock }
 	s.startPanel()
 
-	l, err := net.Listen("tcp", ":0")
-	if err != nil {
-		t.Fatal(err)
+	// Another parallel test can get the same port between Close and Run.
+	// Wait for this gate's own socket, not a TCP answer from the other test.
+	for range 5 {
+		l, err := net.Listen("tcp", ":0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := l.Addr().(*net.TCPAddr).Port
+		l.Close()
+		err = s.startGate(dir, port)
+		if errors.Is(err, syscall.EADDRINUSE) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.url = fmt.Sprintf("https://localhost:%d/", port)
+		return s
 	}
-	port := l.Addr().(*net.TCPAddr).Port
-	l.Close()
-	s.url = fmt.Sprintf("https://localhost:%d/", port)
+	t.Fatal("could not reserve a test port")
+	return nil
+}
+
+func (s *site) startGate(dir string, port int) error {
 	ctx, stop := context.WithCancel(context.Background())
 	ended := make(chan error, 1)
-	go func() { ended <- gate.Run(ctx, gate.Config{StateDir: dir, PanelSocket: s.socket, Port: port}) }()
-	s.stopGate = sync.OnceFunc(func() {
-		stop()
-		if err := <-ended; err != nil {
-			t.Error("the gate:", err)
-		}
-	})
-	t.Cleanup(s.stopGate)
+	go func() {
+		ended <- gate.Run(ctx, gate.Config{StateDir: dir, RunDir: dir, PanelSocket: s.socket, Port: port})
+	}()
 	for range 200 {
-		if c, err := net.Dial("tcp", fmt.Sprintf("localhost:%d", port)); err == nil {
-			c.Close()
-			return s
+		select {
+		case err := <-ended:
+			stop()
+			if err == nil {
+				return errors.New("gate stopped during startup")
+			}
+			return err
+		case <-time.After(10 * time.Millisecond):
 		}
-		time.Sleep(10 * time.Millisecond)
+		if _, err := os.Stat(filepath.Join(dir, address.SocketName)); err == nil {
+			s.stopGate = sync.OnceFunc(func() {
+				stop()
+				if err := <-ended; err != nil {
+					s.t.Error("the gate:", err)
+				}
+			})
+			s.t.Cleanup(s.stopGate)
+			return nil
+		}
 	}
-	t.Fatal("the gate does not start")
-	return nil
+	stop()
+	<-ended
+	return errors.New("the gate does not start")
 }
 
 func (s *site) startPanel() {
