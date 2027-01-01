@@ -658,7 +658,6 @@ func TestKindsOfStorage(t *testing.T) {
 		s.Layers, s.Spare = []string{"Btrfs raid0"}, 0
 	}
 	blind := func(f *look.Facts) { f.Storages.Values[0].Spare = -1 }
-	noDisk := func(f *look.Facts) { f.Disks.Values = append(f.Disks.Values, hdd(3)) }
 	twoOnOne := func(f *look.Facts) {
 		oneDisk(f)
 		f.Storages.Values[1].Disks = []string{hdd(1).ID}
@@ -680,7 +679,7 @@ func TestKindsOfStorage(t *testing.T) {
 		"one disk":         {oneDisk, []string{"One copy", "ext4", "This server has one copy of each file.", "1.2 TB used, 2.6 TB free"}, nil, 1},
 		"a copy runs":      {copying, []string{"The second copy is made", "40 %", "The second copy is not ready"}, []string{"Both disks hold", "one copy of each"}, 2},
 		"locked":           {locked, []string{"The disks are locked", "Locked disks", "Locked"}, []string{"Healthy", "healthy"}, 2},
-		"a disk without":   {noDisk, []string{"Disk 3", "12 TB. The panel sees no files on it."}, []string{"Empty"}, 2},
+		"unknown contents": {unknownContents, []string{"Other disks", "12 TB. The panel cannot tell if this disk contains files."}, []string{"Empty", "sees no files"}, 2},
 		"system with data": {twoOnOne, []string{"data", "System disk", "1.2 TB used"}, nil, 1},
 		"a stick":          {stick, []string{"USB disk", "holiday", "31 GB of 32 GB used"}, []string{"Almost no space"}, 2},
 	} {

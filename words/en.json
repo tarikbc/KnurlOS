@@ -667,7 +667,7 @@
   "disk.forget.key": "Do not look for it any more",
   "disk.forget.no": "Keep it",
   "disk.forget.here": "It is here again.",
-  "disk.nofiles": "{size}. The panel sees no files on it.",
+  "disk.unknownContents": "{size}. The panel cannot tell if this disk contains files.",
   "disk.bad.one": "1 bad part",
   "disk.hours.n.one": "1 hour",
   "disks.good": "Healthy",
