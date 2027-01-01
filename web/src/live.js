@@ -1,6 +1,6 @@
 // The answers of the server. The page asks every 10 seconds, only while somebody
 // looks at it. Each answer also proves that the server lives.
-import {remember} from './phone.js'
+import {forgetValues, remember} from './phone.js'
 import {call} from './api.js'
 import {lost} from './form.js'
 import {moment, setClock} from './format.js'
@@ -15,7 +15,7 @@ let last = 0, mark = 0         // when it came, by the clock and by performance.
 let fault = null               // the bad answer after it
 let waits = 0                  // since when we wait for an answer, by performance.now()
 let question = null, round = 0 // an answer to an old question does not count
-let next, beat, quick
+let next, beat, quick, watching
 
 const visible = () => document.visibilityState == 'visible'
 
@@ -34,7 +34,7 @@ export function now() {
   let mode = 'good'
   if (fault && !gone) mode = 'blind'
   else if (age > patience) mode = gone || waits && performance.now() - waits > wakes ? 'lost' : 'wait'
-  return {server, age, mode, why: gone || lost({status: 0})}
+  return {server, age, mode, unreachable: !!fault, why: gone || lost({status: 0})}
 }
 
 // ask gives true if there was a good answer. fresh is for a question that must
@@ -54,7 +54,11 @@ export function ask(fresh) {
     if (answer.ok) {
       server = answer.data
       server.now = moment(server.now)
-      remember(server)
+      // The disk reader can still have its last good snapshot while the
+      // unlock operation already knows that the disks closed.
+      const p = server.unlock
+      if (p && p.state != 'off' && (p.state != 'open' || !p.mounted || p.readOnly || p.waiting?.length || p.failed?.length)) forgetValues()
+      else remember(server)
       setClock(server.now)
       last = Date.now()
       mark = performance.now()
@@ -72,14 +76,30 @@ function plan(ms) {
   if (visible()) next = setTimeout(ask, ms)
 }
 
-// often asks only for the safe address, while the gate works on it.
-export function often(yes) {
-  if (!yes) return quick = clearTimeout(quick)
+// Check only the work in progress between full status requests. Ignore a
+// late reply after a new session, a screen change or a newer full answer.
+export function often(part) {
+  if (part != watching) {
+    quick = clearTimeout(quick)
+    watching = part
+  }
+  if (!part || !visible()) return
   quick ??= setTimeout(async () => {
-    const answer = visible() && await call('/api/address', null, oneTry)
+    const current = server, mine = quick
+    const answer = visible() && await call('/api/' + part, null, oneTry)
+    if (!frame || mine != quick) return
     quick = undefined
-    if (!frame || !server) return
-    if (answer.ok) server.address = answer.data
+    if (answer.status == 401) return frame.out()
+    if (answer && current && current == server && !question) {
+      if (answer.ok) {
+        if (part == 'unlock' && answer.data.state == 'open') return ask(true)
+        server[part] = answer.data
+        if (part == 'unlock') server.unlockTime = server.now + since()
+      } else if (part == 'unlock') {
+        fault = answer
+        plan(soon)
+      }
+    }
     frame.draw()
   }, 2000)
 }
@@ -91,7 +111,7 @@ function look() {
   if (!frame || !visible()) return
   beat = setInterval(() => frame.tick(), 1000)
   const age = since()
-  if (age < each) return plan(each - age)
+  if (age < each && !server?.unlock) return plan(each - age)
   // A question from before the sleep may never get an answer.
   fault = null
   waits = 0
@@ -115,4 +135,10 @@ export function stop() {
 
 document.addEventListener('visibilitychange', look)
 addEventListener('pageshow', event => event.persisted && look())
+addEventListener('offline', () => {
+  if (frame && server?.unlock) {
+    fault = {status: 0, data: {}}
+    frame.draw()
+  }
+})
 addEventListener('online', () => frame && fault && ask(true))

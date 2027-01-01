@@ -413,3 +413,35 @@ input:focus-visible + .tick { outline: 2px solid var(--ink); outline-offset: 3px
 .qr { width: 176px; height: 176px; border-radius: var(--plate); background: #fff; box-shadow: 0 0 0 1px var(--groove) }
 .scan p { overflow-wrap: anywhere }
 .home > .offer { grid-column: 1 / -1; margin: 1rem 0 }
+
+/* Opening the disks. The front plate shows only confirmed device states. */
+.frame.locked .front { display: none }
+.frame.locked .screen { padding: 0 }
+.unlock { margin: auto; max-width: 510px; padding: calc(20px + env(safe-area-inset-top)) var(--gutter) calc(40px + env(safe-area-inset-bottom)) }
+.unlock .identity { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 22px }
+.unlock .mark { --d: 30px; margin: 0; gap: 10px; font-size: 18px }
+.unlock .identity :is(.form, .keys, .link), .unlock .action > .form:first-child { margin-top: 0 }
+.unlock .identity .form { text-align: right }
+.unlock .identity .keys { justify-items: end }
+.unlock .lead { margin-top: 9px }
+.unlock .lead span, .unlock .small, .unlock .notice span { overflow-wrap: anywhere }
+.unlock .plate { margin: 26px 0 17px }
+.unlock .bay { padding: 15px 19px 17px }
+.unlock .bay .line { margin-bottom: 11px }
+.unlock .bay .line > span { overflow-wrap: anywhere }
+.unlock .bay .slot { height: 9px; margin: 0 5px; --d: 23px }
+.unlock .bay .knob { position: absolute; left: -6px }
+.unlock .bay .opened .knob { left: calc(100% - 17px); transform: rotate(225deg) }
+.unlock .action { padding-top: 20px }
+.unlock .action .link { margin: 6px auto 0; text-align: center }
+.unlock .notice { margin: 0 0 14px }
+.unlock .field + .small { margin-top: 10px }
+.unlock .list + .list { margin-top: 14px }
+@media (prefers-reduced-motion: no-preference) { .unlock .bay .knob { transition: left .4s var(--settle), transform .4s var(--settle) } }
+@media (min-width: 920px) {
+  .unlock { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,.88fr); column-gap: clamp(50px,8vw,110px); max-width: 1080px; padding: clamp(50px,8vh,105px) 48px }
+  .unlock .identity { grid-column: 1 / -1; margin-bottom: 60px }
+  .unlock .action { padding-top: 2px }
+  .unlock h1 { font-size: 40px; line-height: 1.12 }
+  .unlock .lead { font-size: 19px; line-height: 1.4 }
+}
