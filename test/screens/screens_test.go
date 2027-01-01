@@ -592,6 +592,12 @@ func TestSizes(t *testing.T) {
 			return d
 		}},
 	}
+	for _, view := range []string{"locked", "wrong", "recovery", "lost", "missing", "alone", "partial", "unsafe", "opening", "mount", "stalled", "offline", "done", "member", "four"} {
+		screens = append(screens, struct {
+			name string
+			open func(t *testing.T) *device
+		}{"unlock-" + view, func(t *testing.T) *device { return lockView(t, view) }})
+	}
 	for _, c := range situations {
 		screens = append(screens, struct {
 			name string

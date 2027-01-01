@@ -1,6 +1,7 @@
 // The frame around the server: the main switch, the screen for the place in the
 // address, and its tray. The address keeps the place, so a reload and the back
 // key work: #apps/immich, #server/jobs/backup.service, #home/disk/<id>.
+import {unlockScreen} from './unlock.js'
 import {phone, deviceTray, offer} from './phone.js'
 import {working} from './address.js'
 import {appDetails, appsScreen} from './apps.js'
@@ -93,23 +94,27 @@ function draw(way = '') {
   if (state.server) phone(panel, state.server.address, state.server.now)
   if (state.server) panel.allowed ??= panel.cameIn && state.server.address?.domain || ''
   if (place.part != 'address' && !panel.turn?.domain) panel.turn = null
-  const [name, inside] = content(state, place), old = screen.firstElementChild, focus = document.activeElement, first = !frame.isConnected
-  const body = h('div', {class: `body ${way}`, 'data-key': `${name} ${wide.matches}`}, inside)
+  const lock = unlockScreen(state, panel)
+  const [name, inside] = lock ? ['unlock', lock] : content(state, place), old = screen.firstElementChild, focus = document.activeElement, first = !frame.isConnected
+  const body = h('div', {class: `body ${way}`, 'data-key': lock ? name : `${name} ${wide.matches}`}, inside)
+  frame.classList.toggle('locked', !!lock)
+  const oldHeading = old?.querySelector('h1')?.textContent
   mode = state.mode
-  live.often(place.part == 'address' && working(state.server?.address))
+  const opening = lock && !state.unreachable && ['opening', 'mounting', 'mount'].includes(state.server?.unlock?.state)
+  live.often(opening ? 'unlock' : !lock && place.part == 'address' && working(state.server?.address) && 'address')
   if (old?.dataset.key == body.dataset.key) {
     body.className = old.className // so that it does not come in again
     morph(old, body)
   } else screen.replaceChildren(body)
-  screen.className = `screen at-${place.tab}${stale ? ' stale' : ''}`
+  screen.className = `screen at-${place.tab}${stale || lock && (state.unreachable || state.mode == 'lost') ? ' stale' : ''}`
   brand.textContent = state.server?.facts.host ?? ''
   main.show(place.tab)
   if (first) document.querySelector('#app').replaceChildren(frame)
   const heading = screen.querySelector('h1')
   document.title = `${heading.textContent} | KnurlOS`
   // The focus stays where it is, for example on the main switch, if that is still there.
-  if (first || !focus.isConnected || way && focus == document.body) heading.focus({preventScroll: true})
-  drawTray(state, place, stale)
+  if (first || !focus.isConnected || way && focus == document.body || lock && heading.textContent != oldHeading) heading.focus({preventScroll: true})
+  drawTray(state, lock ? {} : place, stale)
 }
 
 function drawTray(state, place, stale) {
@@ -138,7 +143,8 @@ function tick() {
 // signOut, and out for a session that ended.
 export function enter(person, does) {
   if (panel) return draw('backward')
-  panel = {...does, person, go, ask: live.ask, close, draw}
+  panel = {...does, person, go, ask: live.ask, close, draw, hasAlerts: parts.includes('alerts'), active() { return panel === this }}
+  if (person.role != 'owner') return draw()
   live.start({draw: () => draw(), tick, out: does.out})
   setTimeout(() => panel && !frame.isConnected && draw(), 300) // a fast answer comes first
 }
