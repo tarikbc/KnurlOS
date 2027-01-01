@@ -112,3 +112,20 @@ func TestPartial(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitingUnits(t *testing.T) {
+	p := Plan{State: "closed", Units: []string{"photos.service"}}
+	p.services(nil)
+	if len(p.Waiting) != 1 {
+		t.Fatal("no waiting service")
+	}
+	p.State = "open"
+	p.services(map[string]string{Target: "active", "photos.service": "failed"})
+	if len(p.Failed) != 1 || len(p.Waiting) != 0 {
+		t.Fatal(p)
+	}
+	p.services(map[string]string{Target: "inactive", "photos.service": "active"})
+	if p.State == "open" {
+		t.Fatal("target did not start")
+	}
+}

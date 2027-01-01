@@ -43,6 +43,8 @@ type Member struct {
 func (m Member) mapper() string { return fmt.Sprintf("knurl-%d", m.Number) }
 
 type Plan struct {
+	Waiting   []string  `json:"waiting,omitempty"`
+	Failed    []string  `json:"failed,omitempty"`
 	Operation *Progress `json:"operation,omitempty"`
 	Revision  string    `json:"revision,omitempty"`
 	Boot      look.Boot `json:"boot"`
@@ -206,4 +208,18 @@ func inspect(root string, cfg Config, boot look.Boot, volumes []look.Volume, sto
 	}
 	p.Revision = digest([]any{cfg, boot.ID, selected, p.Mounted, p.ReadOnly, p.Degraded})
 	return p, nil
+}
+
+func (p *Plan) services(states map[string]string) {
+	p.Waiting, p.Failed = nil, nil
+	if p.State == "open" && states[Target] != "active" {
+		p.State = "mount"
+	}
+	for _, u := range p.Units {
+		if states[u] == "failed" || p.State == "open" && states[u] == "inactive" {
+			p.Failed = append(p.Failed, u)
+		} else if states[u] != "active" {
+			p.Waiting = append(p.Waiting, u)
+		}
+	}
 }

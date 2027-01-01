@@ -8,8 +8,10 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -50,7 +52,34 @@ var system = &engine{
 
 func Active() bool { return system.active.Load() }
 
-func Status(ctx context.Context) (Plan, error) { return system.status(ctx) }
+func Status(ctx context.Context) (Plan, error) {
+	p, err := system.status(ctx)
+	if err != nil || p.State == "off" {
+		return p, err
+	}
+	states := map[string]string{}
+	if p.Mounted {
+		args := append([]string{"show", "--property=Id,ActiveState", Target}, p.Units...)
+		data, err := exec.CommandContext(ctx, "systemctl", args...).Output()
+		if err != nil {
+			return Plan{}, err
+		}
+		for _, block := range strings.Split(string(data), "\n\n") {
+			var name, state string
+			for line := range strings.Lines(block) {
+				if k, v, _ := strings.Cut(strings.TrimSpace(line), "="); k == "Id" {
+					name = v
+				} else if k == "ActiveState" {
+					state = v
+				}
+			}
+			states[name] = state
+		}
+	}
+	p.services(states)
+	return p, nil
+}
+
 func Open(ctx context.Context, revision string, secret []byte, degraded bool) (Progress, error) {
 	return system.begin(ctx, revision, secret, degraded)
 }
