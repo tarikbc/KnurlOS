@@ -230,6 +230,40 @@ func Change(ctx context.Context, p Plan, pass []byte) (Receipt, error) {
 	} else if action == "replace" {
 		old = mapped(cfg.Members[change.Index].Number)
 	}
+	if first != "" {
+		// Never write to the spare until every remaining member passes a read-only scrub.
+		l := Layout{Data: "raid1", Metadata: "raid1"}
+		if copies == 3 {
+			l.Data = "raid1c3"
+			l.Metadata = l.Data
+		}
+		checked := 0
+		if !profiles(cfg.Filesystem, l) {
+			return Receipt{}, errVerify
+		}
+		for _, d := range set {
+			if d.State == "missing" {
+				continue
+			}
+			if e := checkpoint(ctx, "verifying", "scrub", d.Number, 5); e != nil {
+				return Receipt{}, e
+			}
+			mapFile, e := os.Open(mapped(d.Number))
+			if e != nil {
+				return Receipt{}, errBinding
+			}
+			out, e := careCommand(ctx, mapFile, btrfs, "scrub", "start", "-B", "-R", "-r", volumeFD)
+			mapFile.Close()
+			repaired, e := scrubResult(statusCode(e), out)
+			if e != nil || repaired > 0 {
+				return Receipt{}, errDamage
+			}
+			checked++
+		}
+		if !repairReady(len(set), checked, profiles(cfg.Filesystem, l), false) {
+			return Receipt{}, errVerify
+		}
+	}
 	if err = checkCapacity(ctx, cfg.Filesystem, change.Layout); err != nil {
 		return Receipt{}, err
 	}
@@ -310,7 +344,12 @@ func Change(ctx context.Context, p Plan, pass []byte) (Receipt, error) {
 			if err = refreshMapping(ctx, fresh, cfg.Filesystem); err != nil {
 				return Receipt{}, err
 			}
-			closeMappings([]unlock.Identity{cfg.Members[change.Index]})
+			updated := cfg
+			updated.Members = slices.Clone(cfg.Members)
+			updated.Members[change.Index] = fresh
+			if err = retireMapping(ctx, cfg.Members[change.Index], updated, change.Layout); err != nil {
+				return Receipt{}, err
+			}
 		}
 		cfg.Members[change.Index] = fresh
 	case "add":
@@ -354,7 +393,7 @@ func Change(ctx context.Context, p Plan, pass []byte) (Receipt, error) {
 		if tool(ctx, "/usr/bin/umount", unlock.MountPoint) != nil {
 			return Receipt{}, errVerify
 		}
-		if tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options=noatime,nodev,nosuid,x-systemd.device-bound=no", first, unlock.MountPoint) != nil {
+		if tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options=noatime,nodev,nosuid", first, unlock.MountPoint) != nil {
 			return Receipt{}, errVerify
 		}
 		first = ""
@@ -363,16 +402,8 @@ func Change(ctx context.Context, p Plan, pass []byte) (Receipt, error) {
 	if err = storeEvidence(ctx, cfg, change.Layout); err != nil {
 		return Receipt{}, err
 	}
-	if err = register(ctx, cfg, raw); err != nil {
+	if err = register(ctx, cfg, raw, p, change.Layout); err != nil {
 		return Receipt{}, err
-	}
-	if err = recordLayout(ctx, cfg, change.Layout); err != nil {
-		return Receipt{}, err
-	}
-	if snapshot != nil {
-		if err = snapshot(ctx, p); err != nil {
-			return Receipt{}, err
-		}
 	}
 	return ctx.Value(stepKey{}).(*operation).current, nil
 }
@@ -415,11 +446,83 @@ func refreshMapping(ctx context.Context, m unlock.Identity, fs string) error {
 	if read() {
 		return nil
 	}
-	if err = tool(ctx, "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--property=RuntimeMaxSec=15s", "--property=PrivateNetwork=yes", "/usr/bin/udevadm", "trigger", "--action=change", "--settle", "/sys/block/"+kernel); err != nil {
+	if err = tool(ctx, "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--property=RuntimeMaxSec=15s", "--property=IPAddressDeny=any", "--property=RestrictAddressFamilies=AF_UNIX AF_NETLINK", "/usr/bin/udevadm", "trigger", "--action=change", "/sys/block/"+kernel); err != nil {
 		return errors.New("refresh_failed")
 	}
-	if !read() {
+	if waitUdev(ctx) != nil || !read() {
 		return errors.New("identity_pending")
 	}
 	return nil
+}
+
+// A transient .mount unit can retain a dependency on the mapper that
+// initiated the mount, even after Btrfs has replaced that member. A normal
+// device-close event can then stop the mount. Never mount over other data.
+func retireMapping(ctx context.Context, old unlock.Identity, cfg unlock.Config, layout Layout) error {
+	if !profiles(cfg.Filesystem, layout) || !mappingMatches(old) {
+		return errBinding
+	}
+	for _, d := range cfg.Members {
+		if d.UUID == old.UUID || !mappingMatches(d) {
+			return errBinding
+		}
+	}
+	if err := tool(ctx, btrfs, "filesystem", "sync", unlock.MountPoint); err != nil {
+		return errVerify
+	}
+	oldPath, err := filepath.EvalSymlinks(mapped(old.Number))
+	if err != nil {
+		return errBinding
+	}
+	deviceDir := "/sys/fs/btrfs/" + cfg.Filesystem + "/devices"
+	if !unused(filepath.Join(deviceDir, filepath.Base(oldPath))) {
+		return errBinding
+	}
+	entries, err := os.ReadDir(deviceDir)
+	if err != nil || len(entries) != len(cfg.Members) {
+		return errBinding
+	}
+	for _, d := range cfg.Members {
+		path, err := filepath.EvalSymlinks(mapped(d.Number))
+		if err != nil {
+			return errBinding
+		}
+		if _, err = os.Stat(filepath.Join(deviceDir, filepath.Base(path))); err != nil {
+			return errBinding
+		}
+	}
+	source, err := volumeTool(ctx, nil, nil, "/usr/bin/systemctl", "show", "-P", "What", "srv-knurl.mount")
+	if err != nil {
+		return errVerify
+	}
+	path, _ := filepath.EvalSymlinks(strings.TrimSpace(string(source)))
+	closeMappings([]unlock.Identity{old})
+	if !unused(mapped(old.Number)) || waitUdev(ctx) != nil {
+		return errBinding
+	}
+	for end := time.Now().Add(12 * time.Second); time.Now().Before(end); time.Sleep(180 * time.Millisecond) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if emptyTarget() == nil {
+			candidate, e := mountCandidate(ctx, cfg)
+			if e != nil {
+				return e
+			}
+			if tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options=noatime,nodev,nosuid", candidate, unlock.MountPoint) != nil {
+				return errors.New("remount_failed")
+			}
+			return nil
+		}
+		if _, e := unlock.CheckRegistration(ctx, cfg); e == nil {
+			if path != oldPath {
+				return nil
+			}
+			// Wait for systemd to consume the device removal event, not just udev.
+			if tool(ctx, "/usr/bin/systemctl", "is-active", "--quiet", unlock.Target) == nil && time.Until(end) < 10*time.Second {
+				return nil
+			}
+		}
+	}
+	return errors.New("remount_check")
 }

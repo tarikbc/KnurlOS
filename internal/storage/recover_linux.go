@@ -223,6 +223,9 @@ func restore(ctx context.Context, p Plan, r Request) error {
 	if parent.Sync() != nil || file.Save(ownerMarker, []byte(p.OwnerName)) != nil {
 		return errJournal
 	}
+	if err := recordLayout(ctx, cfg, Layout{Copies: preview.VerifiedCopies}); err != nil {
+		return err
+	}
 	if err := checkpoint(ctx, "verifying", "register", 0, 98); err != nil {
 		return err
 	}

@@ -19,6 +19,7 @@ import (
 // The sender is the panel, never the browser. Only the local root peer can
 // submit this type to the operation service. It is never written to disk.
 type Request struct {
+	Inspect             bool
 	OwnerName           string
 	Op                  string
 	Intent              Intent
@@ -206,6 +207,11 @@ func checkpoint(ctx context.Context, phase, step string, member, progress int) e
 	if op == nil || ctx.Err() != nil {
 		return errJournal
 	}
+	if op.current.Step != "" && op.current.Step != "accepted" {
+		if err := op.journal.mark(op.current.ID, op.current.Step, op.current.Member); err != nil {
+			return err
+		}
+	}
 	next := op.current
 	next.Phase = phase
 	next.Step = step
@@ -237,6 +243,9 @@ func publicProblem(err error) string {
 	return "operation_failed"
 }
 func (j *journal) begin(ctx context.Context, p Plan, run func(context.Context, Plan) error) (Receipt, error) {
+	return j.submit(ctx, p, run, false)
+}
+func (j *journal) submit(ctx context.Context, p Plan, run func(context.Context, Plan) error, resume bool) (Receipt, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if !jobID.MatchString(p.ID) || p.Actor < 1 {
@@ -244,7 +253,7 @@ func (j *journal) begin(ctx context.Context, p Plan, run func(context.Context, P
 	}
 	if r, err := j.find(p.ID, p.Actor); err != nil {
 		return Receipt{}, err
-	} else if r != nil {
+	} else if r != nil && (!resume || r.Phase != "needs_review") {
 		return *r, nil
 	}
 	if ctx.Err() != nil || !time.Now().Before(p.Expires) {
@@ -267,10 +276,25 @@ func (j *journal) begin(ctx context.Context, p Plan, run func(context.Context, P
 	if err != nil {
 		return Receipt{}, err
 	}
-	if last != nil && (last.Phase == "needs_review" || last.Phase == "paused") {
+	if resume {
+		if last == nil || last.Actor != p.Actor || last.ID != p.ID || last.Phase != "needs_review" || last.Action != p.Intent.Action {
+			return Receipt{}, errChanged
+		}
+		t, e := j.trail(p.ID)
+		if e != nil || !t.same(p) {
+			return Receipt{}, errBinding
+		}
+	} else if last != nil && (last.Phase == "needs_review" || last.Phase == "paused") {
 		return Receipt{}, errAttention
 	}
 	r := Receipt{ID: p.ID, Actor: p.Actor, Action: p.Intent.Action, Phase: "confirmed", Step: "accepted", At: time.Now().UTC()}
+	if resume {
+		r.Step = last.Step
+		r.Member = last.Member
+		r.Progress = last.Progress
+	} else if err := j.startTrail(p); err != nil {
+		return Receipt{}, err
+	}
 	if err := j.write(r); err != nil {
 		return Receipt{}, err
 	}
@@ -281,11 +305,14 @@ func (j *journal) begin(ctx context.Context, p Plan, run func(context.Context, P
 		defer j.wg.Done()
 		defer j.active.Store(false)
 		defer f.Close()
-		op := &operation{journal: j, current: r}
+		op := &operation{journal: j, current: r, changed: resume}
 		work, cancel := context.WithTimeout(context.WithValue(context.Background(), stepKey{}, op), 7*24*time.Hour)
 		defer cancel()
 		err := run(work, p)
 		result := op.current
+		if err == nil {
+			err = j.mark(result.ID, result.Step, result.Member)
+		}
 		if err != nil {
 			result.Phase = "failed"
 			result.Problem = publicProblem(err)

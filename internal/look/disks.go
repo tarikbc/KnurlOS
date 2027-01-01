@@ -65,7 +65,7 @@ func (s source) lsblk(ctx context.Context) ([]byte, error) {
 	if s != "/" {
 		return os.ReadFile(s.path("lsblk"))
 	}
-	return output(ctx, "lsblk", "--json", "--bytes", "--output", "NAME,KNAME,MAJ:MIN,TYPE,SIZE,MODEL,SERIAL,WWN,ROTA,TRAN,FSTYPE,LABEL,UUID")
+	return output(ctx, "lsblk", "--properties-by", "udev", "--json", "--bytes", "--output", "NAME,KNAME,MAJ:MIN,TYPE,SIZE,MODEL,SERIAL,WWN,ROTA,TRAN,FSTYPE,LABEL,UUID")
 }
 
 // space gives the used bytes and the bytes that a normal user can write.

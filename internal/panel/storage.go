@@ -19,6 +19,7 @@ import (
 const reviewLife = 15 * time.Minute
 
 type approval struct {
+	delivered     chan struct{}
 	plan          storage.Plan
 	session       [32]byte
 	key           []byte
@@ -44,7 +45,7 @@ func (b *approvals) forget(id string) {
 }
 func (a *api) storageRoutes(m *http.ServeMux) {
 	a.storagePlans.list = map[string]*approval{}
-	for _, post := range []string{"preview", "plan", "passkey", "paper", "paper/check", "authorize", "recheck", "confirm", "cancel", "reveal", "testpaper"} {
+	for _, post := range []string{"preview", "plan", "passkey", "paper", "paper/check", "authorize", "resume", "recheck", "confirm", "cancel", "reveal", "testpaper"} {
 		m.HandleFunc("POST /api/storage/"+post, a.owner(a.storageCall))
 	}
 	m.HandleFunc("GET /api/storage", a.owner(a.storageCall))
@@ -74,6 +75,18 @@ func (a *api) storageCall(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	invoke := func(in storage.Request) (storage.Result, bool) {
 		defer in.Clear()
+		failedSecret := false
+		if in.Op == "preview" && len(in.Secret) > 0 || in.Op == "testpaper" || in.Op == "reveal" {
+			refund, ok := take(w, r, a.disks.limit)
+			if !ok {
+				return storage.Result{}, false
+			}
+			defer func() {
+				if !failedSecret {
+					refund()
+				}
+			}()
+		}
 		in.Actor = p.ID
 		in.OwnerName = p.Name
 		v, err := a.watch.Storage(ctx, in)
@@ -82,6 +95,7 @@ func (a *api) storageCall(w http.ResponseWriter, r *http.Request) {
 			return v, false
 		}
 		if v.Error != "" {
+			failedSecret = v.Error == "wrong_secret" || v.Error == "invalid_group"
 			code := 409
 			switch v.Error {
 			case "bad_request", "invalid_group":
@@ -124,6 +138,7 @@ func (a *api) storageCall(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		storage.Intent
+		Inspect                                  bool
 		ID, Password, Token, Group, Secret, Next string
 		Assertion                                *storageAssertion
 		Index                                    int
@@ -141,8 +156,33 @@ func (a *api) storageCall(w http.ResponseWriter, r *http.Request) {
 	op := strings.TrimPrefix(r.URL.Path, "/api/storage/")
 	now := a.store.Now()
 	switch op {
+	case "resume":
+		if in.ID == "" || !in.Slide || in.Revision == "" || in.Secret == "" || len(in.Next) < 12 {
+			bad(400, "bad_request")
+			return
+		}
+		if !a.samePerson(w, r, in.Password) {
+			return
+		}
+		current, token, e := a.who(r)
+		if e != nil || token != session || current == nil || current.Role != p.Role || current.ID != p.ID {
+			bad(401, "signin_needed")
+			return
+		}
+		v, ok := invoke(storage.Request{Op: "resume", ID: in.ID, Intent: storage.Intent{Revision: in.Revision}, Secret: []byte(in.Secret), Next: []byte(in.Next), Slide: in.Slide})
+		if ok {
+			if v.Job == nil {
+				bad(503, "helper_down")
+				return
+			}
+			send(w, 202, v.Job)
+		}
+		return
 	case "recheck":
-		v, ok := invoke(storage.Request{Op: "recheck", ID: in.ID})
+		if in.Inspect && !a.samePerson(w, r, in.Password) {
+			return
+		}
+		v, ok := invoke(storage.Request{Op: "recheck", ID: in.ID, Inspect: in.Inspect})
 		if ok {
 			send(w, 200, v.Job)
 		}
@@ -267,13 +307,21 @@ func (a *api) storageCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.sent {
-		job := h.job
+		delivered := h.delivered
 		same := op == "confirm" && h.auth == sha256.Sum256([]byte(in.Token))
 		b.Unlock()
 		if !same {
 			bad(409, "stale")
 			return
 		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-delivered:
+		}
+		b.Lock()
+		job := h.job
+		b.Unlock()
 		if job != nil {
 			send(w, 202, job)
 			return
@@ -320,11 +368,17 @@ func (a *api) storageCall(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		off := (h.index - 1) * 6
+		refund, ok := take(w, r, a.disks.limit)
+		if !ok {
+			b.Unlock()
+			return
+		}
 		if subtle.ConstantTimeCompare(h.key[off:off+6], []byte(in.Group)) != 1 {
 			b.Unlock()
 			bad(400, "invalid_group")
 			return
 		}
+		refund()
 		h.checked = true
 		b.Unlock()
 		send(w, 200, map[string]bool{"checked": true})
@@ -360,6 +414,8 @@ func (a *api) storageCall(w http.ResponseWriter, r *http.Request) {
 		req := storage.Request{Op: "confirm", ID: in.ID, Expires: h.plan.Expires, Intent: h.plan.Intent, Slide: in.Slide, Secret: []byte(in.Secret), Next: []byte(in.Next), Paper: h.key}
 		h.key = nil
 		h.sent = true
+		h.delivered = make(chan struct{})
+		defer close(h.delivered)
 		b.Unlock()
 		v, ok := invoke(req)
 		if !ok {

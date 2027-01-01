@@ -166,11 +166,7 @@ func mount(ctx context.Context, p Plan, ro bool) string {
 		return "mount_failed"
 	}
 	opts := "noatime,nodev,nosuid"
-	// The mount belongs to a verified filesystem. A live replacement can
-	// retire the first physical mapper while the same filesystem stays open.
-	if !ro && len(p.Members) > 1 {
-		opts += ",x-systemd.device-bound=no"
-	}
+
 	if ro {
 		opts += ",ro,degraded,nologreplay"
 	}

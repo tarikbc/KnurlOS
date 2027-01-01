@@ -211,6 +211,21 @@ func migrateVolume(ctx context.Context, p Plan, pipe *os.File) (migrationManifes
 		if root == nil || sig.uuid != src.UUID {
 			return errBinding
 		}
+		if sig.kind == "btrfs" {
+			source, e := root.Open(".")
+			if e != nil {
+				return errVolume
+			}
+			defer source.Close()
+			id, e := volumeTool(ctx, []*os.File{source}, nil, btrfs, "inspect-internal", "rootid", volumeFD)
+			if e != nil {
+				return errUnsupported
+			}
+			subs, e := volumeTool(ctx, []*os.File{source}, nil, btrfs, "subvolume", "list", volumeFD)
+			if e != nil || !wholeTree(id, subs) {
+				return errUnsupported
+			}
+		}
 		manifest, err = migrationDigest(ctx, root)
 		if err != nil {
 			return err
