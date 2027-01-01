@@ -39,12 +39,14 @@ var packages string
 // VM is a small server: 2 processors, 2 GB of memory. It has no way to the
 // internet, but the test can reach it.
 type VM struct {
-	t         *testing.T
-	arch, dir string
-	ports     map[int]int
-	disks     []disk
-	power     io.Closer
-	off       chan error
+	t          *testing.T
+	arch, dir  string
+	bootSerial string // optional identity for system partition tests
+	overlays   bool   // each data disk has a private qcow2 layer
+	ports      map[int]int
+	disks      []disk
+	power      io.Closer
+	off        chan error
 }
 
 // disk is one more disk in the machine.
@@ -117,20 +119,28 @@ func (v *VM) Start() {
 	for guest, host := range v.ports {
 		forwards += fmt.Sprintf(",hostfwd=tcp:127.0.0.1:%d-:%d", host, guest)
 	}
+	boot := "virtio-blk-pci,drive=system,bootindex=0"
+	if v.bootSerial != "" {
+		boot += ",serial=" + v.bootSerial
+	}
 	args := []string{
 		program, "-machine", machine, "-accel", speed, "-cpu", processor, "-smp", "2", "-m", "2G",
 		"-display", "none", "-serial", "file:" + v.file("console.log"),
 		"-qmp", "unix:" + v.file("qmp.sock") + ",server=on,wait=off",
 		// The firmware of a PC tries an empty SATA disk first, and stops there.
 		"-drive", "if=none,id=system,format=qcow2,file=" + v.file("disk.qcow2"),
-		"-device", "virtio-blk-pci,drive=system,bootindex=0",
+		"-device", boot,
 		"-drive", "if=virtio,format=raw,readonly=on,file.driver=vvfat,file.label=cidata,file.dir=" + v.file("cidata"),
 		"-device", "ich9-ahci,id=sata",
 		"-netdev", "user,id=cable,restrict=on" + forwards, "-device", "virtio-net-pci,netdev=cable,romfile=",
 	}
+	format := "raw"
+	if v.overlays {
+		format = "qcow2"
+	}
 	for i, d := range v.disks {
 		device := map[string]string{"sata": fmt.Sprintf("ide-hd,rotation_rate=7200,bus=sata.%d", i), "nvme": "nvme"}[d.kind]
-		args = append(args, "-drive", "if=none,format=raw,id="+d.serial+",file="+v.file(d.serial+".img"),
+		args = append(args, "-drive", "if=none,format="+format+",id="+d.serial+",file="+v.file(d.serial+".img"),
 			"-device", device+",id=disk-"+d.serial+",drive="+d.serial+",serial="+d.serial)
 	}
 	if firmware != "" {

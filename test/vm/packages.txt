@@ -1,4 +1,6 @@
 https://deb.debian.org/debian/
+fa89b05576c590211c8e8965761fc76b830e3eeb3dd100ac59c8440f11ea18fd  pool/main/a/acl/acl_2.3.2-2+b1_amd64.deb
+099b5f8bfa3ffea30a10308a89a5467d3fa7d8d16b94df931f0299344c2a4291  pool/main/a/acl/acl_2.3.2-2+b1_arm64.deb
 ae3ab86d467b8b765ea1ea3e264c11a07a6f8a73e6b3df665c787d45b9b3491f  pool/main/b/btrfs-progs/btrfs-progs_6.14-1_amd64.deb
 aaf42d86c34a6a8885bc9cf8078ef50b9d64c043b238f64a52c59c244f286f95  pool/main/b/btrfs-progs/btrfs-progs_6.14-1_arm64.deb
 ed708deb96fe476a3bce4efa5c0538dfbcf717ab9a7c7944ba7260342c25899c  pool/main/c/containerd/containerd_1.7.24~ds1-6+deb13u1_amd64.deb
@@ -9,8 +11,12 @@ b77b192cf1c35f96da02134300bb227ab92c49eec2444268049fa1ce84fb9bc7  pool/main/c/cr
 c09ef97b4ec26101b0812f32ce27c697ee2d88bf44b018a541c3afbf282ee56a  pool/main/c/cryptsetup/libcryptsetup12_2.7.5-2_arm64.deb
 53ae1a99f15113f0a0d2226808ec0d24ee31b3b87b87ab8ec35be09a1a2ee13b  pool/main/d/docker.io/docker.io_26.1.5+dfsg1-9+deb13u1+b1_amd64.deb
 09e682d520363b0478356d5befdb36d0833ec1f07fc335401b7d0d4ac81db8fe  pool/main/d/docker.io/docker.io_26.1.5+dfsg1-9+deb13u1+b1_arm64.deb
+c1bf762996de9ecba9b9d871e4928a8090f023a3e9e7fa3240b3d90f892a01dc  pool/main/i/icu/libicu76_76.1-4_amd64.deb
+62eb15577c881b7d02aa861e3eb860902335630cc8174daf525b48c2fa39298f  pool/main/i/icu/libicu76_76.1-4_arm64.deb
 f3032201fe2928a87e13f05ce256ff3ac2a7860c7e594dc51ae6d7348a4466ce  pool/main/l/lzo2/liblzo2-2_2.10-3+b1_amd64.deb
 ee0f990bef6693c8249d7a3de4b17f65d549beae84b6d1413421618ac6427914  pool/main/l/lzo2/liblzo2-2_2.10-3+b1_arm64.deb
+22e51939acb45906a57851508290782a2a704fce5208e213e951268b3c799c4a  pool/main/libi/libinih/libinih1_59-1_amd64.deb
+fcbc936af8fdd3db56b2a8fc4891b27955ce48c7639cbd6905fd292ae20061fa  pool/main/libi/libinih/libinih1_59-1_arm64.deb
 302509e81c3066535dfc6243a00d3ab565a79c080e789b1178116df91b23e937  pool/main/m/mdadm/mdadm_4.4-11+deb13u1_amd64.deb
 d7e8bc16f7c8bdadd252589d440215caf135160ba720e678746fd903103520bc  pool/main/m/mdadm/mdadm_4.4-11+deb13u1_arm64.deb
 138245c2abc72dc0428328da0a5991cae176d51b20552a313f566ccbca7f8a98  pool/main/r/reiserfsprogs/libreiserfscore0t64_3.6.27-9_amd64.deb
@@ -21,3 +27,5 @@ be066fd107eceb72459aef9285299f979d7b0c25f947aec6f9a59eac05be135c  pool/main/r/ru
 40dce97dde02cd253bb5023ab665a072b82e933d1457ca9444ab580ad63d6d55  pool/main/s/smartmontools/smartmontools_7.4-3_arm64.deb
 a443b12107331f67836a64cb6efe1dd92d2765e15568eb4567dccb409a8cd2a0  pool/main/t/tini/tini_0.19.0-3+b8_amd64.deb
 442405a197deb2471fc881ef3ee66c399dab2a766280e9b935197f1d18d8d6e8  pool/main/t/tini/tini_0.19.0-3+b8_arm64.deb
+79e00160bfc45d25a46d2709edd364afb41723d9b96713de8f6c80b6a17f2d74  pool/main/x/xfsprogs/xfsprogs_6.13.0-2+deb13u1_amd64.deb
+4e5b910bd626cee9f91ce4948c6b60d8349cfe3ea0af3774045fbf35cf956e08  pool/main/x/xfsprogs/xfsprogs_6.13.0-2+deb13u1_arm64.deb

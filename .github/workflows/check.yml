@@ -15,6 +15,8 @@ concurrency:
 
 jobs:
   check:
+    outputs:
+      vm-tests: ${{ steps.groups.outputs.tests }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -24,6 +26,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - id: groups
+        run: echo "tests=$(make -s storage-matrix)" >> "$GITHUB_OUTPUT"
       - run: make check
 
   screens:
@@ -43,15 +47,17 @@ jobs:
           CHROME: /usr/bin/google-chrome
 
   machine:
+    needs: check
     strategy:
+      max-parallel: 2
       fail-fast: false
       matrix:
         # "vm" installs and removes the package and looks at real disks and apps,
         # "weight" measures it for 10 minutes.
-        test: [vm, weight]
+        test: ${{ fromJSON(needs.check.outputs.vm-tests) }}
     name: ${{ matrix.test }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ startsWith(matrix.test, 'storage-') && 20 || 30 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,4 +74,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils
           sudo chmod 666 /dev/kvm
-      - run: make ${{ matrix.test }}
+      - run: make "$TARGET"
+        env:
+          TARGET: ${{ matrix.test == 'vm' && 'vm-core' || matrix.test }}

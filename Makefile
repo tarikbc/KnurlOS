@@ -56,12 +56,62 @@ deb: web
 	ARCH=$(ARCH) DEB_VERSION=$(DEB_VERSION) OUT=$(OUT) SOURCE_DATE_EPOCH=$$(git log -1 --format=%ct) \
 		$(NFPM) package --config packaging/nfpm.yaml --packager deb --target $(DEBS)/
 
-# Installs the package on Debian 13 in a virtual machine, and does what people do.
-vm:
+# Each selector is a separate Go invocation with its own deadline. Local runs
+# build the packages once. The CI matrix comes from this same list.
+VM_CORE := TestInstall|TestLook|TestUnlock|TestAlert
+STORAGE_GROUPS := inspect preview keep consent keys layout-small layout-large change recover care \
+	setup-before setup-after pass-before pass-after paper-before paper-after job-before job-after loss
+inspect      := ^TestStorage(Unknown|BootDisk|HostileFiles|Stale)$$
+preview      := ^TestStoragePreview$$
+keep         := ^TestStorageKeep$$
+consent      := ^TestStorage(Consent|Retry|Full|Hang)$$
+keys         := ^TestStorage(Keys|KeyMemory|KeyPrivacy)$$
+layout-small := ^TestStorageLayout$$/^[123]_disks
+layout-large := ^TestStorageLayout$$/^4_disks
+change       := ^TestStorage(Add|Replace|Capacity)$$
+recover      := ^TestStorage(Migration|Restore|Remove)$$
+care         := ^TestStorage(Care|Damage)$$
+setup-before := ^TestStorageSetupCut$$/^before_
+setup-after  := ^TestStorageSetupCut$$/^after_
+pass-before  := ^TestStorageKeyCut$$/^passphrase$$/^before_
+pass-after   := ^TestStorageKeyCut$$/^passphrase$$/^after_
+paper-before := ^TestStorageKeyCut$$/^recovery$$/^before_
+paper-after  := ^TestStorageKeyCut$$/^recovery$$/^after_
+job-before   := ^TestStorageJobCut$$/./^before_
+job-after    := ^TestStorageJobCut$$/./^after_
+loss         := ^TestStorageLoss$$
+
+.PHONY: vm-packages vm-core storage storage-matrix $(addprefix storage-,$(STORAGE_GROUPS))
+vm-packages:
 	$(MAKE) deb DEBS=build/old DEB_VERSION=0.0.1~1
 	$(MAKE) deb DEBS=build/new DEB_VERSION=0.0.1~2
-	ARCH=$(ARCH) DEB=$$(ls $(CURDIR)/build/old/*_$(ARCH).deb) DEB_NEWER=$$(ls $(CURDIR)/build/new/*_$(ARCH).deb) \
-		go -C test test -v -count=1 -timeout 20m ./vm -run '$(or $(RUN),TestInstall|TestLook|TestUnlock|TestAlert)'
+
+define run-vm
+ARCH=$(ARCH) DEB=$$(ls "$(CURDIR)"/build/old/*_$(ARCH).deb) DEB_NEWER=$$(ls "$(CURDIR)"/build/new/*_$(ARCH).deb) \
+	go -C test test -v -count=1 -timeout 20m ./vm -run '$(1)'
+endef
+
+# make vm runs the core and every storage group. RUN selects one Go pattern.
+vm: vm-packages
+	$(call run-vm,$(or $(RUN),$(VM_CORE)))
+ifeq ($(strip $(RUN)),)
+	$(foreach g,$(STORAGE_GROUPS),$(call run-vm,$($(g))) &&) :
+endif
+
+vm-core: vm-packages
+	$(call run-vm,$(VM_CORE))
+
+# Use make storage-preview for a single group, or make storage for all groups.
+storage: vm-packages
+	$(foreach g,$(STORAGE_GROUPS),$(call run-vm,$($(g))) &&) :
+
+$(addprefix storage-,$(STORAGE_GROUPS)): vm-packages
+	$(call run-vm,$($(patsubst storage-%,%,$@)))
+
+storage-matrix:
+	@printf '["vm","weight"'
+	@printf ',"storage-%s"' $(STORAGE_GROUPS)
+	@printf ']\n'
 
 # What the panel uses when nobody uses it, and when a page is open. This takes 13
 # minutes.
