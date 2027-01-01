@@ -19,7 +19,7 @@ type BlockFacts struct {
 	PartUUID, PartType, PartScheme, PartDisk, PartOffset, PartSize, PartNumber string
 	Size, Start, Seq, Writes, Logical, Physical                                uint64
 	Partition                                                                  int
-	Holders, Mounts                                                            []string
+	Holders, Mounts, Aliases                                                   []string
 	ReadOnly, Incomplete, System                                               bool
 }
 
@@ -71,10 +71,14 @@ func (s source) blockFacts(name, parent, path string) BlockFacts {
 		b.Incomplete = true
 	}
 	for line := range strings.Lines(string(data)) {
+		if alias, ok := strings.CutPrefix(strings.TrimSpace(line), "S:"); ok && strings.HasPrefix(alias, "disk/") {
+			b.Aliases = append(b.Aliases, filepath.Join("/dev", alias))
+		}
 		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok && strings.HasPrefix(k, "E:") {
 			props[k[2:]] = v
 		}
 	}
+	slices.Sort(b.Aliases)
 	b.Serial = props["ID_SERIAL_SHORT"]
 	if b.Serial == "" {
 		b.Serial = props["ID_SERIAL"]
@@ -229,10 +233,18 @@ func (s source) blockUsers(blocks []BlockFacts) error {
 		if f[2] != "swap" && path != "/" && path != "/boot" && path != "/efi" && !strings.HasPrefix(path, "/boot/") {
 			continue
 		}
-		want := strings.Trim(f[0], "\"")
+		want := unescape(strings.Trim(f[0], "\""))
+		if strings.HasPrefix(want, "/dev/") {
+			// Resolve by-id and by-path symlinks without opening a device.
+			if path, e := filepath.EvalSymlinks(s.path(strings.TrimPrefix(want, "/"))); e == nil {
+				name := filepath.Base(path)
+				systemDevices[name] = true
+				mark(byName[name], fmt.Sprintf("fstab:%s", path), true)
+			}
+		}
 		for i := range blocks {
 			b := &blocks[i]
-			if want == "/dev/"+b.Device ||
+			if slices.Contains(b.Aliases, want) || want == "/dev/"+b.Device ||
 				b.Label != "" && (want == "LABEL="+b.Label || want == "/dev/disk/by-label/"+b.Label) ||
 				b.PartName != "" && (want == "PARTLABEL="+b.PartName || want == "/dev/disk/by-partlabel/"+b.PartName) || b.UUID != "" && (want == "UUID="+b.UUID || want == "/dev/disk/by-uuid/"+b.UUID) || b.PartUUID != "" && (want == "PARTUUID="+b.PartUUID || want == "/dev/disk/by-partuuid/"+b.PartUUID) {
 				mark(b, fmt.Sprintf("fstab:%s", path), true)

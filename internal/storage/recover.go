@@ -18,6 +18,7 @@ import (
 // This is a closed allowlist. Never serialize the panel's account or database
 // records or copy a list of service units into a new installation.
 type portableSettings struct {
+	SyncWrites bool              `json:"syncWrites,omitempty"`
 	Version    int               `json:"version"`
 	Owner      string            `json:"owner"`
 	At         time.Time         `json:"at"`

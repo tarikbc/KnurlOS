@@ -1,6 +1,9 @@
 # Opening an existing data volume
 
-I use a separate Debian system disk. The panel, my private network and the alert settings must work while my data disks are locked. The panel password signs me in. The disk passphrase opens my data. A passkey cannot unlock a disk.
+I use this procedure for an existing LUKS2 and Btrfs set.
+I use [Disk setup](STORAGE.md) for a new layout or a read-only preview of other files.
+
+I prefer a separate Debian system disk. The panel, my private network and the alert settings must work while my data disks are locked. The panel password signs me in. The disk passphrase opens my data. A passkey cannot unlock a disk.
 
 ## Before registration
 
@@ -14,7 +17,9 @@ I use a separate Debian system disk. The panel, my private network and the alert
 
 A root administrator creates `/etc/knurlos/disks.json`. I use a root-owned directory and a regular root-owned file with mode 0600. The file contains no secrets. The browser cannot provide a device path or a command.
 
-I read the **LUKS UUID** on the closed device. I read the **Btrfs UUID** on its open mapping. I use the full serial from the physical disk, even for a partition. I check the values with `lsblk -o NAME,TYPE,SERIAL,FSTYPE,UUID,MOUNTPOINTS`. The panel shows only the last characters of the serial number.
+I read the **LUKS UUID** on the closed device. I read the **Btrfs UUID** on its open mapping. I use the full serial from the physical disk, even for a partition. I check the values with `lsblk -o NAME,TYPE,SERIAL,FSTYPE,UUID,MOUNTPOINTS`.
+
+The panel usually shows the last characters of the serial number. I compare the full numbers when the endings match.
 
 Here is an example with two existing disks. The identifiers are examples.
 
@@ -29,6 +34,11 @@ Here is an example with two existing disks. The identifiers are examples.
   "recovery": "text"
 }
 ```
+
+For a registered partition, I keep the partition UUID in `partUUID`.
+The `start` and `sectors` fields record the start and length in 512-byte sectors.
+I preserve the exact values from the registration.
+I never substitute the parent disk for a partition.
 
 The numbers also select the mapper names `knurl-1` and `knurl-2`. I do not reuse an existing mapper name. I omit `recovery` if the disks have no separate key. The setting `text` preserves an existing LUKS recovery key exactly. The setting `groups` is only for a key already provisioned as 48 digits with a Luhn check digit in each group of six. I never convert an existing key to that format.
 
@@ -45,7 +55,73 @@ The `units` list tells the panel which services to check after mounting. It does
 
 The root service keeps the last 256 operation results in `/var/lib/knurlos-open/activity.json`. It records the time, owner ID, operation ID, member number and result. It never includes the passphrase.
 
-The panel creates no filesystem, key slot or recovery key. Removing the package stops its services and leaves the registered disks and existing data alone. I keep my original Debian recovery procedure available.
+Opening the disks creates no file system or new key slot.
+I use [the storage guide](STORAGE.md#the-connection-or-power-failed) for a disk operation that stopped before its final checks.
+The storage worker keeps its operation records in `/var/lib/knurlos-storage/jobs.json`.
+
+## Manual read-only access
+
+I keep this procedure, my registration and a verified backup away from the server.
+I use a separate Debian recovery system with `cryptsetup-bin` and `btrfs-progs`.
+I use this example only for a complete two-member set with both disks closed.
+I stop if a member is absent, a mapping already exists or another system controls the disks.
+I never force assembly or repair during this check.
+
+I compare the labels and LUKS UUIDs with my registration.
+For each registered partition, I check the start sector and the size in bytes.
+I multiply the registered sector count by 512 to get the size in bytes.
+
+```sh
+lsblk --bytes -o NAME,TYPE,START,SIZE,SERIAL,FSTYPE,UUID,PARTUUID,MOUNTPOINTS
+```
+
+I replace `FIRST-LUKS-UUID` and `SECOND-LUKS-UUID` with the two verified LUKS UUIDs.
+I use two unused mapping names.
+I enter the disk passphrase only at each prompt.
+I stop if either command fails.
+
+```sh
+sudo cryptsetup open --readonly --type luks2 /dev/disk/by-uuid/FIRST-LUKS-UUID read-1
+sudo cryptsetup open --readonly --type luks2 /dev/disk/by-uuid/SECOND-LUKS-UUID read-2
+sudo udevadm settle
+lsblk -o NAME,RO,FSTYPE,UUID,MOUNTPOINTS
+```
+
+I check that both mappings show `RO` as `1` and the expected Btrfs UUID.
+I stop if either mapping has a mount point.
+I create a new, empty directory.
+I stop if the directory already exists.
+
+```sh
+sudo mkdir /mnt/knurl-read
+```
+
+I mount the complete file system for reading with log replay off.
+
+```sh
+sudo mount -t btrfs -o ro,nologreplay,nodev,nosuid,noexec /dev/mapper/read-1 /mnt/knurl-read
+findmnt --mountpoint /mnt/knurl-read -o TARGET,FSTYPE,OPTIONS
+```
+
+I check for `ro` before I copy files to a separate device.
+The last changes before a power cut might need log replay.
+I keep the originals even if some recent files do not appear.
+
+After I verify the copy, I leave the directory and close any files.
+I unmount the file system first.
+
+```sh
+sudo umount /mnt/knurl-read
+```
+
+I close my two mappings only if the unmount succeeds.
+
+```sh
+sudo cryptsetup close read-2
+sudo cryptsetup close read-1
+```
+
+I keep my recovery material after [package removal](STORAGE.md#removal-and-fallback).
 
 ## Alerts
 

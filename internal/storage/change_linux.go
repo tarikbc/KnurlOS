@@ -108,22 +108,26 @@ func replacementID(fs string) (string, error) {
 
 // A repair can write only after the complete prior layout and the surviving
 // members have both been verified. The temporary mount is private to the job.
-func recoverSet(ctx context.Context, active unlock.Plan, set []Disk, pass []byte) (string, string, error) {
+func mapSurvivors(ctx context.Context, set []Disk, pass []byte, readonly bool) (string, error) {
 	first := ""
 	for _, d := range set {
 		if d.State == "missing" {
 			continue
 		}
 		if !unused(mapped(d.Number)) {
-			return "", "", errBinding
+			return "", errBinding
 		}
 		f, e := PinManaged(ctx, d)
 		if e != nil {
-			return "", "", e
+			return "", e
 		}
-		if _, e = volumeTool(ctx, []*os.File{f}, pass, crypt, "open", "--type=luks2", "--tries=1", "--key-file=-", volumeFD, mapper(d.Number)); e != nil {
+		args := []string{"open", "--type=luks2", "--tries=1", "--key-file=-"}
+		if readonly {
+			args = append(args, "--readonly")
+		}
+		if _, e = volumeTool(ctx, []*os.File{f}, pass, crypt, append(args, volumeFD, mapper(d.Number))...); e != nil {
 			f.Close()
-			return "", "", errKey
+			return "", errKey
 		}
 		f.Close()
 		if first == "" {
@@ -131,12 +135,35 @@ func recoverSet(ctx context.Context, active unlock.Plan, set []Disk, pass []byte
 		}
 	}
 	if waitUdev(ctx) != nil || first == "" || emptyTarget() != nil {
-		return "", "", errVerify
+		return "", errVerify
+	}
+	return first, nil
+}
+func recoverSet(ctx context.Context, active unlock.Plan, set []Disk, pass []byte) (string, string, error) {
+	first, e := mapSurvivors(ctx, set, pass, true)
+	if e != nil {
+		return "", "", e
+	}
+	// Read-only scrub is unavailable with rescue=nologreplay on Debian 13.
+	// Refuse dirty log roots before mounting, and keep every mapping read-only.
+	for _, d := range set {
+		if d.State == "missing" {
+			continue
+		}
+		f, e := os.Open(mapped(d.Number))
+		if e != nil {
+			return "", "", errBinding
+		}
+		err := checkClean(ctx, signature{kind: "btrfs", uuid: active.Config.Filesystem}, f, len(set))
+		f.Close()
+		if err != nil {
+			return "", "", err
+		}
 	}
 	if err := os.MkdirAll(unlock.MountPoint, 0700); err != nil {
 		return "", "", errAttention
 	}
-	if err := tool(ctx, "/usr/bin/mount", "-t", "btrfs", "-o", "ro,degraded,nologreplay,nodev,nosuid,noexec", first, unlock.MountPoint); err != nil {
+	if err := tool(ctx, "/usr/bin/mount", "-t", "btrfs", "-o", "ro,degraded,nodev,nosuid,noexec", first, unlock.MountPoint); err != nil {
 		return "", "", errVerify
 	}
 	got, e := unlock.Discover(ctx, "/")
@@ -230,6 +257,40 @@ func Change(ctx context.Context, p Plan, pass []byte) (Receipt, error) {
 	} else if action == "replace" {
 		old = mapped(cfg.Members[change.Index].Number)
 	}
+	if first != "" {
+		// Never write to the spare until every remaining member passes a read-only scrub.
+		l := Layout{Data: "raid1", Metadata: "raid1"}
+		if copies == 3 {
+			l.Data = "raid1c3"
+			l.Metadata = l.Data
+		}
+		checked := 0
+		if !profiles(cfg.Filesystem, l) {
+			return Receipt{}, errVerify
+		}
+		for _, d := range set {
+			if d.State == "missing" {
+				continue
+			}
+			if e := checkpoint(ctx, "verifying", "scrub", d.Number, 5); e != nil {
+				return Receipt{}, e
+			}
+			mapFile, e := os.Open(mapped(d.Number))
+			if e != nil {
+				return Receipt{}, errBinding
+			}
+			out, e := careCommand(ctx, mapFile, btrfs, "scrub", "start", "-B", "-R", "-r", volumeFD)
+			mapFile.Close()
+			repaired, e := scrubResult(statusCode(e), out)
+			if e != nil || repaired > 0 {
+				return Receipt{}, errDamage
+			}
+			checked++
+		}
+		if !repairReady(len(set), checked, profiles(cfg.Filesystem, l), false) {
+			return Receipt{}, errVerify
+		}
+	}
 	if err = checkCapacity(ctx, cfg.Filesystem, change.Layout); err != nil {
 		return Receipt{}, err
 	}
@@ -251,6 +312,19 @@ func Change(ctx context.Context, p Plan, pass []byte) (Receipt, error) {
 			if real < 0 {
 				return Receipt{}, errBinding
 			}
+			if first != "" {
+				freshInventory, e := Scan(ctx, "/")
+				if e != nil {
+					return Receipt{}, e
+				}
+				i := slices.IndexFunc(freshInventory.Disks, func(v Disk) bool {
+					return v.ID == d.ID && v.UUID == d.UUID && v.MajorMinor == d.MajorMinor && v.DiskSeq == d.DiskSeq
+				})
+				if i < 0 {
+					return Receipt{}, errBinding
+				}
+				d = freshInventory.Disks[i]
+			}
 			f, e := PinManaged(ctx, d)
 			if e != nil {
 				return Receipt{}, e
@@ -265,19 +339,30 @@ func Change(ctx context.Context, p Plan, pass []byte) (Receipt, error) {
 		if err != nil {
 			return Receipt{}, err
 		}
-		clear(pass)
 	}
 	if first != "" {
 		if err = beforeWrite(ctx, "repair", 0, 30); err != nil {
 			return Receipt{}, err
 		}
-		if tool(ctx, "/usr/bin/umount", unlock.MountPoint) != nil || tool(ctx, "/usr/bin/mount", "-t", "btrfs", "-o", "rw,degraded,nodev,nosuid,noatime", first, unlock.MountPoint) != nil {
+		if tool(ctx, "/usr/bin/umount", unlock.MountPoint) != nil {
+			return Receipt{}, errVerify
+		}
+		closeMappings(active.Config.Members)
+		if waitUdev(ctx) != nil {
+			return Receipt{}, errBinding
+		}
+		again, e := mapSurvivors(ctx, set, pass, false)
+		if e != nil || again != first {
+			return Receipt{}, errBinding
+		}
+		if tool(ctx, "/usr/bin/mount", "-t", "btrfs", "-o", "rw,degraded,nodev,nosuid,noatime", first, unlock.MountPoint) != nil {
 			return Receipt{}, errVerify
 		}
 		if got, e := replacementID(cfg.Filesystem); e != nil || got != old {
 			return Receipt{}, errBinding
 		}
 	}
+	clear(pass)
 	if err = beforeWrite(ctx, action, fresh.Number, 35); err != nil {
 		return Receipt{}, err
 	}
@@ -294,7 +379,15 @@ func Change(ctx context.Context, p Plan, pass []byte) (Receipt, error) {
 			return Receipt{}, err
 		}
 		if first == "" {
-			closeMappings([]unlock.Identity{cfg.Members[change.Index]})
+			if err = refreshMapping(ctx, fresh, cfg.Filesystem); err != nil {
+				return Receipt{}, err
+			}
+			updated := cfg
+			updated.Members = slices.Clone(cfg.Members)
+			updated.Members[change.Index] = fresh
+			if err = retireMapping(ctx, cfg.Members[change.Index], updated, change.Layout); err != nil {
+				return Receipt{}, err
+			}
 		}
 		cfg.Members[change.Index] = fresh
 	case "add":
@@ -323,18 +416,41 @@ func Change(ctx context.Context, p Plan, pass []byte) (Receipt, error) {
 	if err = checkpoint(ctx, "verifying", "profiles", 0, 92); err != nil {
 		return Receipt{}, err
 	}
+	if fresh.Number > 0 {
+		if err = refreshMapping(ctx, fresh, cfg.Filesystem); err != nil {
+			return Receipt{}, err
+		}
+	}
 	if waitUdev(ctx) != nil || tool(ctx, btrfs, "filesystem", "sync", unlock.MountPoint) != nil {
 		return Receipt{}, errVerify
 	}
+	if first != "" && !profiles(cfg.Filesystem, change.Layout) {
+		// A degraded write can allocate lower-redundancy chunks while the
+		// replacement is absent. Convert only after the complete, intended
+		// member set is back, and prove the profiles again below.
+		if _, e := unlock.CheckRegistration(ctx, cfg); e != nil {
+			return Receipt{}, errors.New("members_incomplete")
+		}
+		if e := convertLayout(ctx, change.Layout); e != nil {
+			return Receipt{}, e
+		}
+		if tool(ctx, btrfs, "filesystem", "sync", unlock.MountPoint) != nil {
+			return Receipt{}, errVerify
+		}
+	}
 	if !profiles(cfg.Filesystem, change.Layout) {
-		return Receipt{}, errVerify
+		return Receipt{}, errors.New("profile_mismatch")
 	}
 	if first != "" {
 		if tool(ctx, "/usr/bin/umount", unlock.MountPoint) != nil {
 			return Receipt{}, errVerify
 		}
-		if tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options=noatime,nodev,nosuid", first, unlock.MountPoint) != nil {
-			return Receipt{}, errVerify
+		candidate, e := mountCandidate(ctx, cfg)
+		if e != nil {
+			return Receipt{}, e
+		}
+		if tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options="+unlock.MountOptions(cfg, false), candidate, unlock.MountPoint) != nil {
+			return Receipt{}, errors.New("remount_failed")
 		}
 		first = ""
 	}
@@ -342,16 +458,8 @@ func Change(ctx context.Context, p Plan, pass []byte) (Receipt, error) {
 	if err = storeEvidence(ctx, cfg, change.Layout); err != nil {
 		return Receipt{}, err
 	}
-	if err = register(ctx, cfg, raw); err != nil {
+	if err = register(ctx, cfg, raw, p, change.Layout); err != nil {
 		return Receipt{}, err
-	}
-	if err = recordLayout(ctx, cfg, change.Layout); err != nil {
-		return Receipt{}, err
-	}
-	if snapshot != nil {
-		if err = snapshot(ctx, p); err != nil {
-			return Receipt{}, err
-		}
 	}
 	return ctx.Value(stepKey{}).(*operation).current, nil
 }
@@ -366,4 +474,88 @@ func checkCapacity(ctx context.Context, fs string, l Layout) error {
 		return nil
 	}
 	return errVerify
+}
+
+// A mapped device may stay open throughout an add. In that case udev never
+// gets the close event that normally publishes the new Btrfs signature.
+// Notify only the already verified device-mapper node. The storage worker
+// keeps /sys read-only. No device path comes from the request.
+func refreshMapping(ctx context.Context, m unlock.Identity, fs string) error {
+	if !mappingMatches(m) || !diskUUID.MatchString(fs) {
+		return errBinding
+	}
+	real, err := filepath.EvalSymlinks(mapped(m.Number))
+	if err != nil {
+		return errBinding
+	}
+	kernel := filepath.Base(real)
+	if !strings.HasPrefix(kernel, "dm-") {
+		return errBinding
+	}
+	if _, err := strconv.ParseUint(strings.TrimPrefix(kernel, "dm-"), 10, 32); err != nil {
+		return errBinding
+	}
+	read := func() bool {
+		out, err := volumeTool(ctx, nil, nil, "/usr/bin/udevadm", "info", "--query=property", "--name", real)
+		return err == nil && strings.Contains("\n"+string(out)+"\n", "\nID_FS_UUID="+fs+"\n") && mappingMatches(m)
+	}
+	if read() {
+		return nil
+	}
+	if err = tool(ctx, "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--property=RuntimeMaxSec=15s", "--property=IPAddressDeny=any", "--property=RestrictAddressFamilies=AF_UNIX AF_NETLINK", "/usr/bin/udevadm", "trigger", "--action=change", "/sys/block/"+kernel); err != nil {
+		return errors.New("refresh_failed")
+	}
+	if waitUdev(ctx) != nil || !read() {
+		return errors.New("identity_pending")
+	}
+	return nil
+}
+
+// A transient .mount unit can retain a dependency on the mapper that
+// initiated the mount, even after Btrfs has replaced that member. A normal
+// device-close event can then stop the mount. Never mount over other data.
+func retireMapping(ctx context.Context, old unlock.Identity, cfg unlock.Config, layout Layout) error {
+	// The replace command changes the original superblock. udev can mark
+	// the source unready before we even get here, stopping its mount unit.
+	if !mappingMatches(old) {
+		return errBinding
+	}
+	for _, d := range cfg.Members {
+		if d.UUID == old.UUID || !mappingMatches(d) {
+			return errBinding
+		}
+		b, e := volumeTool(ctx, nil, nil, "/usr/sbin/blkid", "-p", "-s", "UUID", "-o", "value", mapped(d.Number))
+		if e != nil || strings.TrimSpace(string(b)) != cfg.Filesystem {
+			return errors.New("replacement_identity")
+		}
+	}
+	// Never close a mapper that still holds a filesystem signature.
+	if _, err := volumeTool(ctx, nil, nil, "/usr/sbin/blkid", "-p", mapped(old.Number)); !exitCode(err, 2) {
+		return errors.New("retirement_pending")
+	}
+	if !mappingMatches(old) {
+		return errBinding
+	}
+	closeMappings([]unlock.Identity{old})
+	if waitUdev(ctx) != nil || !unused(mapped(old.Number)) {
+		return errors.New("retirement_pending")
+	}
+	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if emptyTarget() == nil {
+			candidate, e := mountCandidate(ctx, cfg)
+			if e != nil {
+				return e
+			}
+			if tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options="+unlock.MountOptions(cfg, false), candidate, unlock.MountPoint) != nil {
+				return errors.New("remount_failed")
+			}
+		}
+		if _, e := unlock.CheckRegistration(ctx, cfg); e == nil && profiles(cfg.Filesystem, layout) {
+			return nil
+		}
+	}
+	return errors.New("remount_check")
 }

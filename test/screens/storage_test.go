@@ -220,15 +220,18 @@ func TestEraseGesture(t *testing.T) {
 // This replaces the privileged helper. Sign-in, planning requests, paper
 // generation, authorization and the single-use tokens use the real panel.
 type storageFixture struct {
-	mu              sync.Mutex
-	inv             storage.Inventory
-	summary         *storage.Summary
-	warnings        []string
-	job             *storage.Receipt
-	plans           map[string]storage.Intent
-	writes          int
-	action, folders string
-	hold            bool
+	mu                    sync.Mutex
+	inv                   storage.Inventory
+	summary               *storage.Summary
+	warnings              []string
+	job                   *storage.Receipt
+	plans                 map[string]storage.Intent
+	writes                int
+	action, folders       string
+	hold                  bool
+	inspect               func(*storageFixture)
+	inspections, rechecks int
+	formatOutcome         string
 }
 
 func storageSite(t *testing.T, kind string) *site {
@@ -301,6 +304,17 @@ func (f *storageFixture) run(_ context.Context, r storage.Request) (storage.Resu
 		}
 		return storage.Result{}, nil
 	case "preview":
+		if f.inspect != nil {
+			if r.Intent.Revision != f.inv.Revision || !slices.Equal(r.Intent.IDs, []string{"disk-D003"}) || len(r.Secret) > 0 {
+				return storage.Result{Error: "stale"}, nil
+			}
+			f.inspections++
+			f.inv.Disks = slices.Clone(f.inv.Disks)
+			f.inv.Revision = "after-inspection"
+			f.inv.Disks[2].State, f.inv.Disks[2].Reason = "blank", "candidate"
+			f.inspect(f)
+			return storage.Result{Preview: &storage.PreviewResult{Format: "blank"}}, nil
+		}
 		if len(r.Intent.IDs) == 2 && string(r.Secret) != "secret of disks" {
 			return storage.Result{Error: "wrong_secret"}, nil
 		}
@@ -341,6 +355,35 @@ func (f *storageFixture) run(_ context.Context, r storage.Request) (storage.Resu
 		}
 		f.job = &storage.Receipt{ID: r.ID, Action: in.Action, Phase: phase, Progress: 45, At: clock}
 		return storage.Result{Job: f.job}, nil
+	case "resume":
+		if f.job == nil || r.ID != f.job.ID || !r.Slide || r.Intent.Revision != f.inv.Revision || string(r.Secret) != "original disk phrase" {
+			return storage.Result{Error: "stale"}, nil
+		}
+		if f.job.Action == "recovery" && string(r.Next) != strings.Repeat("054288", 8) || f.job.Action == "passphrase" && string(r.Next) != " replacement e\u0301 phrase " {
+			return storage.Result{Error: "wrong_secret"}, nil
+		}
+		f.action, f.writes = f.job.Action, f.writes+1
+		f.job = &storage.Receipt{ID: r.ID, Action: f.job.Action, Phase: "running", Step: "verify", Progress: 51, At: clock}
+		return storage.Result{Job: f.job}, nil
+	case "recheck":
+		f.rechecks++
+		if r.Inspect {
+			f.inspections++
+			if f.job == nil || r.ID != f.job.ID || r.Slide || len(r.Secret)+len(r.Next)+len(r.Paper) != 0 {
+				return storage.Result{Error: "bad_request"}, nil
+			}
+			result := *f.job
+			switch f.formatOutcome {
+			case "empty":
+				result.Phase = "failed"
+				f.job = &result
+			case "other-job":
+				result.ID = strings.Repeat("D", 26)
+				result.Phase = "failed"
+			}
+			return storage.Result{Job: &result}, nil
+		}
+		fallthrough
 	case "job":
 		if f.job != nil && r.ID == f.job.ID {
 			return storage.Result{Job: f.job}, nil
@@ -501,40 +544,47 @@ func TestStorageJobScreens(t *testing.T) {
 	s.storage.want(t, "check", 1, "")
 }
 
+func (d *device) storageWidths() {
+	d.t.Helper()
+	for _, scheme := range []string{"dark", "light"} {
+		for _, width := range []int64{320, 390, 820, 1100, 1440} {
+			d.do(theme(scheme), size(width, 800))
+			d.rests()
+			if !ask[bool](d, "("+layout+")===''") {
+				d.t.Fatalf("layout failure at %d in %s mode", width, scheme)
+			}
+		}
+	}
+	d.do(still, size(390, 844))
+	// Let the browser apply the mobile breakpoint before a pointer gesture.
+	d.js("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+	d.rests()
+}
+
 func TestStorageSizes(t *testing.T) {
 	t.Parallel()
 	s := storageSite(t, "blank")
 	s.storage.inv.Disks[0].Label = strings.Repeat("LongLabel", 10) + "D001"
 	d := s.diskSetup()
-	inspect := func() {
-		for _, scheme := range []string{"dark", "light"} {
-			for _, width := range []int64{320, 390, 820, 1100, 1440} {
-				d.do(theme(scheme), size(width, 800))
-				d.rests()
-				if !ask[bool](d, "("+layout+")===''") {
-					t.Fatalf("layout failure at %d in %s mode", width, scheme)
-				}
-			}
-		}
-	}
-	inspect()
+
+	d.storageWidths()
 	d.tap("New layout")
-	inspect()
+	d.storageWidths()
 	d.click("//label[.//bdi[contains(text(),'D001')]]")
 	d.tap("Compare layouts")
-	inspect()
+	d.storageWidths()
 	d.tap("Use this layout")
 	d.see("Disk passphrase")
-	inspect()
+	d.storageWidths()
 	d.fill("Disk passphrase", "ten words on paper")
 	d.fill("Repeat the passphrase", "ten words on paper")
 	d.tap("Show the recovery key")
 	d.see("Write this key on paper")
-	inspect()
+	d.storageWidths()
 	d.checkPaper(false)
 	d.tap("Check the owner")
 	d.see("Confirm without dragging")
-	inspect()
+	d.storageWidths()
 }
 
 // Advance only the creation time for the signed-in session. Viewing pages
@@ -700,7 +750,8 @@ func TestStorageMissingDisk(t *testing.T) {
 	d.see("D002 is missing.", "KnurlOS cannot confirm all copies")
 	d.open("Replace a disk")
 	d.open("Replace Disk 2 · D002")
-	d.see("Keep Disk 1 · D001", "Replace Disk 2 · D002")
+	d.see("Keep Disk 1 · D001", "Replace Disk 2 · D002", "Disk 2 · D002 is missing", "Leave all remaining disks connected.")
+	d.notSee("Replace only")
 	d.tap("Cancel")
 	d.tap("Finish later")
 	d.see("Disk 2 is missing")
@@ -873,5 +924,381 @@ func TestStorageOfflinePage(t *testing.T) {
 	d.notSee("Disk setup")
 	if ask[bool](d, "JSON.stringify([history.state,localStorage,sessionStorage,document.body.textContent]).includes('test-only disk secret')") {
 		t.Fatal("secret in offline page")
+	}
+}
+
+func spareSite(t *testing.T, fault string) *site {
+	t.Helper()
+	s := storageSite(t, "managed")
+	f := &s.storage
+	f.summary.Actions = append(f.summary.Actions, "preview")
+	f.inv.Disks[2].State, f.inv.Disks[2].Reason = "unknown", "inspect"
+	f.inv.Disks[3].State, f.inv.Disks[3].Reason = "unknown", "signature"
+	f.inspect = func(f *storageFixture) {
+		switch fault {
+		case "new-target":
+			f.inv.Disks[2].ID = "different-disk"
+		case "same-parent":
+			f.inv.Disks[2].Physical = f.inv.Disks[0].Physical
+		case "target-joined":
+			f.inv.Disks[2].State = "managed"
+		case "source-changed":
+			f.inv.Disks[1].ID = "other-source"
+		case "source-gone":
+			f.inv.Disks[1].State = "unknown"
+		}
+	}
+	return s
+}
+
+func TestStorageSpareInspection(t *testing.T) {
+	for _, task := range []string{"add", "replace", "single", "missing"} {
+		t.Run(task, func(t *testing.T) {
+			t.Parallel()
+			s := spareSite(t, "")
+			source := "disk-D002"
+			if task == "single" {
+				s.storage.summary.Copies = 1
+				s.storage.inv.Disks[0].State = "excluded"
+			}
+			if task == "missing" {
+				source = "missing-2"
+				s.storage.inv.Disks[1].State = "excluded"
+				s.storage.summary.Verified = false
+				s.storage.summary.Members = []storage.Member{{ID: "disk-D001", Number: 1, Label: "D001"}, {ID: source, Number: 2, Label: "D002", Missing: true}}
+			}
+			d := s.diskSetup()
+			if task == "add" {
+				d.open("Add a disk")
+				source = ""
+			} else {
+				d.open("Replace a disk")
+				d.open("Replace Disk 2 · D002")
+				d.notSee("Replace only")
+				if task == "missing" {
+					d.see("Disk 2 · D002 is missing", "Leave all remaining disks connected.")
+				} else {
+					d.see("Keep Disk 2 · D002 connected", "verifies the replacement")
+					if task == "single" {
+						d.see("only copy")
+					}
+				}
+			}
+			if task == "single" || task == "missing" {
+				d.storageWidths()
+			}
+			d.tap("Check the new disk")
+			d.see("Inspect Disk 3 · D003")
+			if task == "single" {
+				d.storageWidths()
+			}
+			d.notSee("Inspect Disk 4")
+			s.storage.mu.Lock()
+			n := s.storage.inspections
+			s.storage.mu.Unlock()
+			if n != 0 {
+				t.Fatal("automatic inspection")
+			}
+			d.open("Inspect Disk 3 · D003")
+			d.see("Is Disk 3 · D003 the new disk?", "Open a file from a separate backup")
+			if task == "add" || task == "replace" {
+				d.storageWidths()
+			}
+			d.click("input[name=backup]")
+			d.tap("Review changes")
+			d.see("Current disk passphrase")
+			d.fill("Current disk passphrase", "original disk phrase")
+			d.tap("Review changes")
+			d.tap("Check the owner")
+			d.see("Check the disk labels", "D003")
+			if task == "replace" || task == "single" {
+				d.see("Keep Disk 2 · D002 connected")
+			}
+			if task == "single" || task == "missing" {
+				d.storageWidths()
+			}
+			d.dragErase(.07, .98)
+			d.see("Operation complete")
+			s.storage.mu.Lock()
+			defer s.storage.mu.Unlock()
+			in := s.storage.plans[s.storage.job.ID]
+			if s.storage.inspections != 1 || s.storage.writes != 1 || in.Revision != "after-inspection" || in.Source != source || !slices.Equal(in.IDs, []string{"disk-D003"}) {
+				t.Fatalf("unreviewed targets %+v", in)
+			}
+		})
+	}
+}
+
+func TestStorageSpareChanged(t *testing.T) {
+	for _, fault := range []string{"new-target", "target-joined", "source-changed", "source-gone", "same-parent", "at-confirm"} {
+		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
+			s := spareSite(t, fault)
+			d := s.diskSetup()
+			d.open("Replace a disk")
+			d.open("Replace Disk 2 · D002")
+			d.tap("Check the new disk")
+			d.see("Inspect Disk 3 · D003")
+			d.open("Inspect Disk 3 · D003")
+			if fault == "at-confirm" {
+				d.click("input[name=backup]")
+				d.tap("Review changes")
+				d.fill("Current disk passphrase", "original disk phrase")
+				d.tap("Review changes")
+				d.tap("Check the owner")
+				d.see("Check the disk labels")
+				// A contradictory reply must stop the write even with the same revision.
+				s.storage.mu.Lock()
+				s.storage.inv.Disks = slices.Clone(s.storage.inv.Disks)
+				s.storage.inv.Disks[2].State = "managed"
+				s.storage.mu.Unlock()
+				d.dragErase(.07, .98)
+			}
+			d.see("Stop and check the disks", "Check the disks again")
+			d.notSee("Open a file from a separate backup")
+			s.storage.want(t, "", 0, "")
+		})
+	}
+}
+
+func interruptedKeys(t *testing.T, action, fault string) (*site, *device) {
+	t.Helper()
+	s := storageSite(t, "managed")
+	s.storage.job = &storage.Receipt{ID: strings.Repeat("B", 26), Phase: "needs_review", Action: action, Problem: "interrupted", Step: "stage", Member: 2, At: clock}
+	if fault == "missing" {
+		s.storage.summary.Members = []storage.Member{{ID: "disk-D001", Label: "D001", Number: 1}, {ID: "missing-2", Label: "D002", Number: 2, Missing: true}}
+		s.storage.inv.Disks[1].State = "excluded"
+	}
+	if fault == "unverified" {
+		s.storage.summary.Verified = false
+	}
+	d := s.home(still)
+	d.see(allGood)
+	d.js("location.hash='server/storage'")
+	d.see("Check the last step", "Check again")
+	return s, d
+}
+
+func TestStorageInterruptedKeys(t *testing.T) {
+	for _, tc := range []struct{ action, fault string }{
+		{"passphrase", ""}, {"recovery", ""}, {"recovery", "invalid"}, {"passphrase", "cancel"}, {"recovery", "swap"}, {"passphrase", "wrong-owner"}, {"recovery", "lost"},
+	} {
+		name := tc.action
+		if tc.fault != "" {
+			name += "-" + tc.fault
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, d := interruptedKeys(t, tc.action, "")
+			d.see("Finish the key change")
+			if tc.fault == "" {
+				d.storageWidths()
+			}
+			d.tap("Finish the key change")
+			d.see("Original disk passphrase", "D001", "D002")
+			if tc.fault == "" {
+				d.storageWidths()
+			}
+			password := "correct horse"
+			if tc.fault == "wrong-owner" {
+				password = "wrong"
+			}
+			d.fill("Original disk passphrase", "original disk phrase")
+			if tc.action == "passphrase" {
+				d.see("Replacement disk passphrase", "Repeat the passphrase")
+				d.js(`for (const n of ['next','repeat']) document.querySelector('input[name='+n+']').value=' replacement e\u0301 phrase '`)
+			} else {
+				replacement := strings.Repeat("054288 ", 8)
+				if tc.fault == "invalid" {
+					replacement = "054287" + replacement[6:]
+				}
+				d.fill("New recovery key on paper", replacement)
+			}
+			d.tap("Review changes")
+			if tc.fault == "invalid" {
+				d.see("Check group 1")
+				d.notSee("Confirm without dragging")
+				s.storage.want(t, "", 0, "")
+				return
+			}
+			d.see("Password for the panel")
+			if tc.fault == "" {
+				d.storageWidths()
+			}
+			d.fill("Password for the panel", password)
+			d.tap("Check the disk labels")
+			d.see("Confirm without dragging", "D001", "D002", "Keep both keys")
+			if tc.fault == "" {
+				d.storageWidths()
+			}
+			if ask[bool](d, `!!document.querySelector('input[type=password]')||["original disk phrase","replacement e","054288","correct horse"].some(v=>JSON.stringify([history.state,localStorage,sessionStorage,location.href,document.body.textContent]).includes(v))`) {
+				t.Fatal("secret persisted")
+			}
+			if tc.fault == "cancel" {
+				d.tap("Cancel")
+				d.see("Check the last step")
+				s.storage.want(t, "", 0, "")
+				return
+			}
+			d.dragErase(.95, .95)
+			s.storage.want(t, "", 0, "")
+			if tc.fault == "swap" {
+				s.storage.swap()
+			}
+			if tc.fault == "lost" {
+				d.js(`const send=window.fetch; window.fetch=async(url,opts)=>{const r=await send(url,opts);if(url==='/api/storage/resume')throw Error('offline');return r}`)
+			}
+			d.js("document.querySelector('input[type=range]').focus()")
+			d.keys(kb.End, kb.Enter)
+			switch tc.fault {
+			case "swap":
+				d.see("Stop and check the disks")
+				s.storage.want(t, "", 0, "")
+			case "wrong-owner":
+				d.see("password is not correct")
+				s.storage.want(t, "", 0, "")
+				// The original owner session and receipt must still work after a
+				// failed check. Only a new, explicit gesture can submit the retry.
+				d.tap("Check the disks again")
+				d.tap("Finish the key change")
+				d.fill("Original disk passphrase", "original disk phrase")
+				d.js(`for (const n of ['next','repeat']) document.querySelector('input[name='+n+']').value=' replacement e\u0301 phrase '`)
+				d.tap("Review changes")
+				d.fill("Password for the panel", "correct horse")
+				d.tap("Check the disk labels")
+				d.see("Confirm without dragging")
+				d.tap("Confirm without dragging")
+				d.click("input[name=consent]")
+				d.tap("Finish the key change")
+				fallthrough
+			default:
+				d.see("Operation in progress", "51 %")
+				d.tap("Check progress")
+				s.storage.want(t, tc.action, 1, "")
+			}
+		})
+	}
+}
+
+func TestStorageInterruptedCheck(t *testing.T) {
+	for _, fault := range []string{"missing", "unverified", "other-job"} {
+		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
+			action := "recovery"
+			if fault == "other-job" {
+				action = "create"
+			}
+			s, d := interruptedKeys(t, action, fault)
+			d.notSee("Finish the key change")
+			if fault == "unverified" {
+				s.storage.mu.Lock()
+				previous := *s.storage.summary
+				previous.Verified = true
+				s.storage.summary = &previous
+				s.storage.mu.Unlock()
+			}
+			d.tap("Check again")
+			if fault == "unverified" {
+				d.see("Finish the key change")
+			}
+			d.wait("recheck did not finish", "!document.querySelector('[aria-busy]')")
+			s.storage.mu.Lock()
+			defer s.storage.mu.Unlock()
+			if s.storage.writes != 0 || s.storage.rechecks != 1 {
+				t.Fatal("expected one read-only recheck")
+			}
+		})
+	}
+}
+
+// Inspecting a stopped first format is a separate owner action. A status
+// check must neither inspect any disk nor make it available for another job.
+func TestStorageFormatInspection(t *testing.T) {
+	for _, outcome := range []string{"empty", "ambiguous", "cancel", "wrong-password", "other-job", "late-step", "other-action"} {
+		t.Run(outcome, func(t *testing.T) {
+			t.Parallel()
+			s := storageSite(t, "blank")
+			r := &storage.Receipt{ID: strings.Repeat("C", 26), Action: "create", Phase: "needs_review", Step: "format", Member: 2, Problem: "interrupted", At: clock}
+			if outcome == "late-step" {
+				r.Step = "filesystem"
+			}
+			if outcome == "other-action" {
+				r.Action = "replace"
+			}
+			s.storage.job = r
+			s.storage.formatOutcome = outcome
+			d := s.home(still)
+			d.see(allGood)
+			d.js("location.hash='server/storage'")
+			d.see("Check the last step", "Check again")
+			const offer = "Check for an empty disk"
+			if outcome == "late-step" || outcome == "other-action" {
+				d.notSee(offer)
+				return
+			}
+			d.see(offer)
+			d.js(`window.checks=[];const send=window.fetch;window.fetch=async(url,opts)=>{
+   if(url==="/api/storage/recheck"){
+    const b=JSON.parse(opts.body)
+    checks.push([b.id==="C".repeat(26),Object.keys(b).sort().join(),b.inspect===true,!!b.password])
+   }
+   return send(url,opts)
+  }`)
+			d.tap("Check again")
+			d.wait("ordinary recheck", "checks.length===1&&!document.querySelector('[aria-busy]')")
+			if !ask[bool](d, `JSON.stringify(checks[0])===JSON.stringify([true,'id',false,false])`) {
+				t.Fatal("a normal read included inspection or approval")
+			}
+			d.tap(offer)
+			d.see("first format", "before it wrote any data", "Password for the panel", "This check does not erase anything.")
+			if outcome == "cancel" {
+				d.tap("Cancel")
+				d.see("Check the last step")
+			} else {
+				d.tap("Check without writing")
+				d.see("Type the password first.")
+				password := "correct horse"
+				if outcome == "wrong-password" {
+					password = "wrong"
+				}
+				d.fill("Password for the panel", password)
+				if outcome == "empty" {
+					d.storageWidths()
+				}
+				d.tap("Check without writing")
+				d.wait("explicit inspection", "checks.length===2&&!document.querySelector('[aria-busy]')")
+				if !ask[bool](d, `JSON.stringify(checks[1])===JSON.stringify([true,'id,inspect,password',true,true])`) {
+					t.Fatal("wrong inspection request")
+				}
+				switch outcome {
+				case "empty":
+					d.see("Setup stopped", "Start a new review")
+					d.notSee("New layout")
+					d.tap("Start a new review")
+					d.see("New layout")
+				case "ambiguous":
+					d.see("Check the last step", "Do not format the disks.", "Check again")
+				case "other-job":
+					d.see("Stop and check the disks")
+				case "wrong-password":
+					d.see("password is not correct")
+				}
+			}
+			if outcome != "empty" {
+				d.notSee("Start a new review")
+				d.notSee("New layout")
+			}
+			d.notSee("Operation complete")
+			s.storage.want(t, "", 0, "")
+			want := 1
+			if outcome == "cancel" || outcome == "wrong-password" {
+				want = 0
+			}
+			s.storage.mu.Lock()
+			defer s.storage.mu.Unlock()
+			if s.storage.inspections != want || len(s.storage.plans) > 0 {
+				t.Fatalf("inspections %d, plans %d", s.storage.inspections, len(s.storage.plans))
+			}
+		})
 	}
 }

@@ -24,12 +24,12 @@ const isSystem = (server, d) => storageOf(server, d)?.system || d.kind == 'card'
 // A guest is a disk on USB or a memory card that may go at any time.
 const isGuest = (server, d) => d.outside && !storageOf(server, d)?.fixed && !storageOf(server, d)?.system
 
-const isEmpty = (server, d) => !d.gone && !d.locked && !storageOf(server, d)
+const hasUnknownContents = (server, d) => !d.gone && !d.locked && !storageOf(server, d)
 
 // shown gives the disks with the files of the owner. If there is only the disk of
 // the system, it gives that one.
 function shown(server) {
-  const own = every(server).filter(d => !isGuest(server, d) && !(isEmpty(server, d) && d.kind != 'card')), files = own.filter(d => !isSystem(server, d))
+  const own = every(server).filter(d => !isGuest(server, d) && !(hasUnknownContents(server, d) && d.kind != 'card')), files = own.filter(d => !isSystem(server, d))
   return files.length ? files : own
 }
 
@@ -190,13 +190,13 @@ export function disksScreen(server, open, panel) {
       h('p', {class: 'caption'}, space(s), h('small', {}, words)),
       list(server.findings.filter(f => f.in.includes(s.id)).map(line), work(s)))
   }
-  // These are not on a plate: the system, a stick, and a disk without files that we can read.
+  // These are not on a plate: the system, a stick, and a disk without a known storage volume.
   const other = [
     ...(storages.values ?? []).filter(s => !data.includes(s)).map(s => {
       const d = all.find(d => holds([d], s)), text = s.problem ? t('space.unknown') : t('space.of', {used: size(s.used), all: size(s.used + s.free)})
       return row({key: s.id, before: s.system ? 'server' : 'disk', title: s.name, text: d && d.name != s.name ? `${d.name}, ${text}` : text, open: d && (() => tap(d))})
     }),
-    ...all.filter(d => isEmpty(server, d) && d.kind != 'card').map(d => row({key: d.id, before: 'disk', title: d.name, text: t('disk.nofiles', {size: size(d.size)}), open: () => tap(d)})),
+    ...all.filter(d => hasUnknownContents(server, d) && d.kind != 'card').map(d => row({key: d.id, before: 'disk', title: d.name, text: t('disk.unknownContents', {size: size(d.size)}), open: () => tap(d)})),
   ]
   return [
     lostOnes.map(f => h('section', {class: 'storage', 'data-key': f.about}, box(f, server.now), list(forget(f.about.slice(8), f.values.storage, panel)))),

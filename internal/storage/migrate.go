@@ -32,9 +32,7 @@ func migrationDigest(ctx context.Context, root *os.Root) (migrationManifest, err
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if path == "." {
-			return nil
-		}
+
 		st, err := root.Lstat(path)
 		if err != nil {
 			return errVolume
@@ -45,7 +43,9 @@ func migrationDigest(ctx context.Context, root *os.Root) (migrationManifest, err
 			return err
 		}
 		io.WriteString(sum, identity([]byte(path), st.Mode(), sys.Uid, sys.Gid, attributes))
-		m.Files++
+		if path != "." {
+			m.Files++
+		}
 		switch {
 		case st.IsDir():
 		case st.Mode()&os.ModeSymlink != 0:

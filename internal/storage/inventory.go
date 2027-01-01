@@ -47,11 +47,12 @@ type Plan struct {
 }
 
 type PreviewResult struct {
-	Restore  *RestoreReview `json:"restore,omitempty"`
-	Folders  []Folder       `json:"folders"`
-	Format   string         `json:"format"`
-	Features []string       `json:"features"`
-	Warnings []string       `json:"warnings"`
+	VerifiedCopies int            `json:"verifiedCopies,omitempty"`
+	Restore        *RestoreReview `json:"restore,omitempty"`
+	Folders        []Folder       `json:"folders"`
+	Format         string         `json:"format"`
+	Features       []string       `json:"features"`
+	Warnings       []string       `json:"warnings"`
 }
 
 type Folder struct {

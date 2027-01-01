@@ -29,9 +29,9 @@
 
 The easy systems for home servers take the server away from you. They write over the settings you change, keep parts closed, or put them behind a paid edition. The open ones leave your server alone, but they expect an administrator. I want both: easy, and still my own Debian.
 
-- **It is your server.** KnurlOS writes only its own files and never changes yours. Remove it, and your files, apps and shared folders still work.
+- **It is my server.** I review disk changes before I approve them. I can still open the disks after I remove the panel.
 - **It tells the truth.** Every number has a time, and "Everything is working" is never old news. If the panel does not know, it says so.
-- **A stolen disk is only a disk.** Your files are encrypted, and the key is in your head and on a paper, not on the server.
+- **Encrypted storage.** I use a disk passphrase and keep a recovery key on paper. Keeping an existing volume preserves its original encryption settings.
 - **One disk or many.** Before you choose, you see what happens to your files when a disk stops.
 - **For the family too.** They get the photos, the films and their folder, and never have to see the word "server".
 - **It stays out of the way.** An easy home system that I measured kept 3 GB of memory and most of a processor core for itself. The limit for KnurlOS is 60 MB and 1%.
@@ -89,7 +89,7 @@ This is version 1, as I have designed it.
 - **Alerts only when you must do something,** and one from outside when the server is silent, because a server without power cannot call you.
 - **People:** each one with their own folders and apps.
 - **Hermes, if you want it.** [Hermes Agent](https://github.com/NousResearch/hermes-agent) can look, find and suggest. The panel holds the limits: it asks before it changes something, and it can never erase a disk or see your passphrase.
-- **Remove it** with `apt remove knurlos`. A text file on the disks explains how to open them by hand.
+- **Remove it** with `apt remove knurlos`. I keep [the manual opening procedure](OPEN.md#manual-read-only-access) off the server.
 
 ## Light by design
 
@@ -160,7 +160,17 @@ I check the mount before I start the services that need it. If a member of a kno
 
 **Server → Alerts** lets me confirm test delivery on a phone or by email. I can also send an empty signal to an independent service each minute. The outside service can warn me if five minutes pass without a signal.
 
-My [setup and recovery guide](OPEN.md) explains how I register existing disks, connect service units, and test alerts. This step does not create or convert a disk layout.
+My [startup guide](OPEN.md) explains how I register existing disks, connect service units and test alerts.
+
+### Disks and setup
+
+I use **Server → Disks → Disk setup** to review existing folders or compare encrypted layouts.
+I can stop a sample disk to see how many copies remain.
+A new layout erases the selected disks.
+I check a separate backup and each disk label before I confirm.
+
+My [storage guide](STORAGE.md) covers folder access, replacement, recovery keys and interrupted operations.
+I test disk changes in disposable Debian guests.
 
 ### Progress
 
@@ -168,8 +178,8 @@ My [setup and recovery guide](OPEN.md) explains how I register existing disks, c
 |---|---|---|---|
 | 0 | **Base** | It installs on a clean Debian and shows the sign-in | Done |
 | 1 | **See** | The panel shows a real server for a week and is never wrong | Week on a real server pending |
-| 2 | **Unlock** | After a power cut, I open the disks from my phone, away from home | I am here |
-| 3 | **Disks and setup** | Every test with a pulled disk, a power cut and a full disk passes | |
+| 2 | **Unlock** | After a power cut, I open the disks from my phone, away from home | I can open registered disks |
+| 3 | **Disks and setup** | Every test with a pulled disk, a power cut and a full disk passes | I am here |
 | 4 | **Files** | My family uses only the panel for a week | |
 | 5 | **Apps, machines and network** | Ten apps update and go back without SSH | |
 | 6 | **Backup and Hermes** | A full folder comes back from the cloud | |

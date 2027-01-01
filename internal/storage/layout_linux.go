@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -214,7 +215,7 @@ func emptyTarget() error {
 	}
 	return nil
 }
-func register(ctx context.Context, cfg unlock.Config, expected []byte) error {
+func register(ctx context.Context, cfg unlock.Config, expected []byte, p Plan, layout Layout) error {
 	if _, err := unlock.CheckRegistration(ctx, cfg); err != nil {
 		return errVerify
 	}
@@ -231,6 +232,20 @@ func register(ctx context.Context, cfg unlock.Config, expected []byte) error {
 	}
 	if err = file.Save(configPath, data); err != nil {
 		return errJournal
+	}
+	if err = recordLayout(ctx, cfg, layout); err != nil {
+		return err
+	}
+	if shouldSaveSettings(cfg.Recovery) {
+		if snapshot == nil {
+			return errSettings
+		}
+		if err = snapshot(ctx, p); err != nil {
+			return err
+		}
+		if tool(ctx, btrfs, "filesystem", "sync", unlock.MountPoint) != nil {
+			return errVerify
+		}
 	}
 	if err = checkpoint(ctx, "verifying", "services", 0, 99); err != nil {
 		return err
@@ -254,7 +269,7 @@ func createPlatform(ctx context.Context, p Plan, pass, paper []byte, layout Layo
 	if err := emptyTarget(); err != nil {
 		return errors.New("target_in_use")
 	}
-	if err := toolsReady(); err != nil {
+	if err := toolsReady(ctx, layout); err != nil {
 		return err
 	}
 	var files []*os.File
@@ -271,6 +286,7 @@ func createPlatform(ctx context.Context, p Plan, pass, paper []byte, layout Layo
 	}
 	var cfg unlock.Config
 	cfg.Recovery = "groups"
+	cfg.SyncWrites = true
 	mounted := false
 	defer func() {
 		if !mounted {
@@ -323,7 +339,7 @@ func createPlatform(ctx context.Context, p Plan, pass, paper []byte, layout Layo
 	if e != nil {
 		return e
 	}
-	if err := tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options=noatime,nodev,nosuid", candidate, unlock.MountPoint); err != nil {
+	if err := tool(ctx, "/usr/bin/systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options="+unlock.MountOptions(cfg, false), candidate, unlock.MountPoint); err != nil {
 		return errors.New("mount_failed")
 	}
 	mounted = true
@@ -370,22 +386,36 @@ func createPlatform(ctx context.Context, p Plan, pass, paper []byte, layout Layo
 	if err := storeEvidence(ctx, cfg, layout); err != nil {
 		return err
 	}
-	if err := register(ctx, cfg, nil); err != nil {
-		return err
-	}
-	if err := recordLayout(ctx, cfg, layout); err != nil {
-		return err
-	}
-	if snapshot != nil {
-		return snapshot(ctx, p)
-	}
-	return nil
+	return register(ctx, cfg, nil, p, layout)
 }
-func toolsReady() error {
+func toolsReady(ctx context.Context, l Layout) error {
 	for _, path := range []string{crypt, "/usr/sbin/mkfs.btrfs", btrfs, "/usr/sbin/blkid", "/usr/bin/systemd-mount", "/usr/bin/udevadm"} {
 		st, e := os.Stat(path)
 		if e != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0111 == 0 {
 			return fmt.Errorf("missing_tool")
+		}
+	}
+	var features boundedText
+	cmd := exec.CommandContext(ctx, "/usr/sbin/mkfs.btrfs", "-O", "list-all")
+	cmd.Env = []string{"LC_ALL=C", "PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
+	cmd.Stderr = &features
+	cmd.Stdout = &features
+	if cmd.Run() != nil || !supportsLayout(strings.Fields(features.buffer.String())) {
+		return errUnsupported
+	}
+	const base = "/sys/fs/btrfs/features/"
+	if _, err := os.Stat(base); errors.Is(err, os.ErrNotExist) {
+		// Opening the control node loads the installed kernel module on demand.
+		if f, e := os.Open("/dev/btrfs-control"); e == nil {
+			f.Close()
+		}
+	}
+	for _, feature := range []string{"block_group_tree", "free_space_tree", "compress_zstd", "raid1c34"} {
+		if feature == "raid1c34" && l.Copies != 3 {
+			continue
+		}
+		if _, e := os.Stat(base + feature); e != nil {
+			return errUnsupported
 		}
 	}
 	return nil

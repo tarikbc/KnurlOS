@@ -211,6 +211,8 @@ func longNames(f *look.Facts) {
 	f.Jobs.Values[0].Name = "Copy all documents and photos of the family to the server at the other house"
 }
 
+func unknownContents(f *look.Facts) { f.Disks.Values = append(f.Disks.Values, hdd(3)) }
+
 // situations are the screens that must look good at each size.
 var situations = []struct {
 	name, place, see string
@@ -243,6 +245,7 @@ var situations = []struct {
 	{"app-long", "apps/family-photo-frame-for-the-kitchen", "9001", []func(f *look.Facts){longNames}},
 	{"server", "server", "Disks", nil},
 	{"disks", "server/disks", "Two copies", nil},
+	{"disks-unknown", "server/disks", "The panel cannot tell if this disk contains files.", []func(f *look.Facts){unknownContents}},
 	{"disks-four", "server/disks", "Disk 4", []func(f *look.Facts){fourDisks}},
 	{"disks-copying", "server/disks", "40 %", []func(f *look.Facts){copying}},
 	{"disks-gone", "server/disks", "Not here", []func(f *look.Facts){without(2)}},

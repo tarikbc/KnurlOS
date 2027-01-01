@@ -20,7 +20,7 @@ func AskStorage(ctx context.Context, socket string, in storage.Request) (storage
 	var v storage.Result
 	wait := 4 * time.Second
 	switch in.Op {
-	case "preview", "reveal", "testpaper":
+	case "preview", "reveal", "testpaper", "recheck":
 		wait = 60 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
@@ -62,7 +62,7 @@ func storageRoute(w http.ResponseWriter, r *http.Request, fn func(context.Contex
 		return
 	}
 	switch in.Op {
-	case "recheck", "scan", "preview", "plan", "confirm", "job", "reveal", "testpaper":
+	case "resume", "recheck", "scan", "preview", "plan", "confirm", "job", "reveal", "testpaper":
 	default:
 		w.WriteHeader(400)
 		return

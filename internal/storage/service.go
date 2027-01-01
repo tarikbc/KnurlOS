@@ -79,6 +79,7 @@ func summary(ctx context.Context, inv Inventory) *Summary {
 }
 
 var observations []func(context.Context, Inventory, *Summary)
+var continueKeys func(context.Context, Request) (Result, error)
 var keyAccess func(context.Context, Request) (Result, error)
 
 func Serve(ctx context.Context, r Request) Result {
@@ -94,6 +95,11 @@ func serve(ctx context.Context, r Request) (Result, error) {
 		return res, errBad
 	}
 	switch r.Op {
+	case "resume":
+		if continueKeys == nil {
+			return res, errUnsupported
+		}
+		return continueKeys(ctx, r)
 	case "job":
 		j, e := jobs.find(r.ID, r.Actor)
 		if e != nil {
@@ -130,7 +136,11 @@ func serve(ctx context.Context, r Request) (Result, error) {
 		return res, err
 	}
 	if r.Op == "recheck" {
-		job, e := jobs.recheck(ctx, r.ID, r.Actor, inv, Reconcile)
+		review := Reconcile
+		if r.Inspect {
+			review = inspectUnwritten
+		}
+		job, e := jobs.recheck(ctx, r.ID, r.Actor, inv, review)
 		return Result{Job: job}, e
 	}
 	if r.Op == "scan" {
@@ -146,6 +156,9 @@ func serve(ctx context.Context, r Request) (Result, error) {
 	}
 	p.Actor = r.Actor
 	p.OwnerName = r.OwnerName
+	if !checkedExisting(runtimePath, p) {
+		return res, errors.New("preview_required")
+	}
 	if r.Op == "preview" {
 		if p.Intent.Action != "preview" {
 			return res, errBad

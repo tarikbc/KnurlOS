@@ -21,7 +21,10 @@ DeviceAllow=block-* rw
 DeviceAllow=block-md m
 DeviceAllow=/dev/mapper/control rw
 DeviceAllow=/dev/btrfs-control rw
-PrivateNetwork=yes
+# Linux rejects read-only md assembly outside the initial network
+# namespace. Allow only local and kernel sockets and deny all IP traffic.
+IPAddressDeny=any
+RestrictNamespaces=mnt
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 NoNewPrivileges=yes
 ProtectSystem=strict

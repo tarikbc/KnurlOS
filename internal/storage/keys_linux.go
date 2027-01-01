@@ -266,8 +266,25 @@ func ChangeKeys(ctx context.Context, p Plan, secret, next []byte) (Receipt, erro
 		}
 		slotsByDisk = append(slotsByDisk, s)
 	}
+	op := ctx.Value(stepKey{}).(*operation)
+	trail, e := op.journal.trail(p.ID)
+	if e != nil || !trail.same(p) {
+		return Receipt{}, errJournal
+	}
+	for i, pair := range slotsByDisk {
+		trail.Slots = append(trail.Slots, slotPair{p.Disks[i].Number, pair.old, pair.next})
+	}
+	if err := op.journal.saveTrail(trail); err != nil {
+		return Receipt{}, err
+	}
+	if err := finishKeys(ctx, p, devices, slotsByDisk, old, next, false); err != nil {
+		return Receipt{}, err
+	}
+	return op.current, nil
+}
+func finishKeys(ctx context.Context, p Plan, devices []*os.File, slotsByDisk []slots, old, next []byte, retry bool) error {
 	n := 0
-	err = rotate(ctx, len(devices), func(ctx context.Context, i int, step string) error {
+	return rotate(ctx, len(devices), func(ctx context.Context, i int, step string) error {
 		d := p.Disks[i]
 		f := devices[i]
 		s := slotsByDisk[i]
@@ -283,6 +300,18 @@ func ChangeKeys(ctx context.Context, p Plan, secret, next []byte) (Receipt, erro
 		n++
 		switch step {
 		case "stage":
+			if retry {
+				occupied, e := occupiedSlots(ctx, f)
+				if e != nil {
+					return e
+				}
+				if occupied[s.next] {
+					if e = verifyKey(ctx, f, next, s.next); e != nil {
+						return e
+					}
+					return saveHeader(ctx, f, d.UUID)
+				}
+			}
 			if e := installSlot(ctx, f, old, next, s.next); e != nil {
 				return e
 			}
@@ -291,12 +320,24 @@ func ChangeKeys(ctx context.Context, p Plan, secret, next []byte) (Receipt, erro
 			return verifyKey(ctx, f, next, s.next)
 		case "remove":
 			if i == 0 && p.Intent.Action == "recovery" {
+				if err := clearPaperChecks(); err != nil {
+					return err
+				}
 				if !trustedDir(privateFolder) || file.Save(recoveryFile, next) != nil {
 					return errHeader
 				}
 			}
 			if e := verifyKey(ctx, f, next, s.next); e != nil {
 				return e
+			}
+			if retry {
+				occupied, e := occupiedSlots(ctx, f)
+				if e != nil {
+					return e
+				}
+				if !occupied[s.old] {
+					return saveHeader(ctx, f, d.UUID)
+				}
 			}
 			if _, e := volumeTool(ctx, []*os.File{f}, next, crypt, "luksKillSlot", "--key-file=-", volumeFD, strconv.Itoa(s.old)); e != nil {
 				return errCrypt
@@ -305,17 +346,18 @@ func ChangeKeys(ctx context.Context, p Plan, secret, next []byte) (Receipt, erro
 		case "refresh":
 			return waitUdev(ctx)
 		case "check":
-			if e := verifyKey(ctx, f, old, -1); !errors.Is(e, errKey) {
+			if bytes.Equal(old, next) {
+				occupied, e := occupiedSlots(ctx, f)
+				if e != nil || occupied[s.old] {
+					return errVerify
+				}
+			} else if e := verifyKey(ctx, f, old, -1); !errors.Is(e, errKey) {
 				return errVerify
 			}
 			return verifyKey(ctx, f, next, s.next)
 		}
 		return errBad
 	})
-	if err != nil {
-		return Receipt{}, err
-	}
-	return ctx.Value(stepKey{}).(*operation).current, nil
 }
 func readPaper(ctx context.Context, r Request) (Result, error) {
 	if len(r.Secret) < 1 {

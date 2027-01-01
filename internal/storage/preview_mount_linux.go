@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -49,6 +50,13 @@ func inspectVolume(ctx context.Context, r volumeRequest, secret []byte, approve 
 		if err != nil {
 			return err
 		}
+		if slices.Contains(result.Warnings, "collision") && ownedFolder(root, stateDir, plan, sig.uuid) {
+			result.Warnings = slices.DeleteFunc(result.Warnings, func(w string) bool { return w == "collision" })
+			result.Features = []string{"kept"}
+			if r.Intent.Action == "keep" {
+				return errCollision
+			}
+		}
 		if plan.Disks[0].State == "encrypted" && sig.kind == "btrfs" {
 			result.Restore, err = reviewSnapshot(root, plan, sig.uuid)
 			if err != nil {
@@ -57,6 +65,16 @@ func inspectVolume(ctx context.Context, r volumeRequest, secret []byte, approve 
 		}
 		if result.Restore != nil {
 			result.Features = []string{"restore"}
+			for k := 1; k <= 3; k++ {
+				l, e := LayoutFor(plan.Disks, k)
+				if e == nil && profiles(sig.uuid, l) {
+					result.VerifiedCopies = k
+					break
+				}
+			}
+			if result.VerifiedCopies == 0 {
+				return errVerify
+			}
 			if r.Intent.Action == "restore" {
 				system, err := root.OpenRoot("system")
 				if err != nil {
@@ -109,6 +127,11 @@ func inspectVolume(ctx context.Context, r volumeRequest, secret []byte, approve 
 	path := filepath.Join(runtimePath, "preview-"+identity(plan.Actor, plan.Intent.IDs))
 	proof := identity(plan.Intent.Revision, sig.kind, sig.uuid, result)
 	if r.Intent.Action == "preview" {
+		if d.State == "kept" && len(plan.Disks) == 1 && len(result.Warnings) == 0 && result.Restore == nil {
+			if err := markPreview(runtimePath, plan, d); err != nil {
+				return PreviewResult{}, errJournal
+			}
+		}
 		if file.Save(path, []byte(proof)) != nil {
 			return PreviewResult{}, errJournal
 		}
@@ -134,7 +157,10 @@ func inspectVolume(ctx context.Context, r volumeRequest, secret []byte, approve 
 		if current != sig {
 			return errBinding
 		}
-		return manifest.apply(ctx, root)
+		if err := manifest.apply(ctx, root); err != nil {
+			return err
+		}
+		return rememberFolder(root, stateDir, plan, sig.uuid)
 	})
 	if err != nil {
 		return PreviewResult{}, err
