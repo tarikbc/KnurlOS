@@ -55,13 +55,13 @@ func TestSetup(t *testing.T) {
 	d.wantFocus("Password for the panel")
 	d.fill("Password for the panel", "correct horse")
 	d.tap("Create account")
-	d.see("Hello, João", "You are signed in.")
+	d.see(allGood)
 
 	d.do(chromedp.Reload())
-	d.see("Hello, João")
-	d.tap("Sign out")
+	d.see(allGood)
+	d.signOut()
 	d.signIn("joão", "correct horse")
-	d.see("Hello, João")
+	d.see(allGood)
 }
 
 func TestSetupCodeDies(t *testing.T) {
@@ -107,9 +107,9 @@ func TestDoubleTapMakesOneOwner(t *testing.T) {
 	d.fill("Your name", "João")
 	d.fill("Password for the panel", "correct horse")
 	d.do(chromedp.DoubleClick(button("Create account")))
-	d.see("Hello, João")
+	d.see(allGood)
 	time.Sleep(300 * time.Millisecond)
-	d.see("Hello, João")
+	d.see(allGood)
 	if n := s.setups.Load(); n != 1 {
 		t.Fatalf("%d requests", n)
 	}
@@ -129,11 +129,11 @@ func TestSecondDeviceInTheSetup(t *testing.T) {
 		d.fill("Password for the panel", "correct horse")
 	}
 	a.tap("Create account")
-	a.see("Hello, João")
+	a.see(allGood)
 	b.tap("Create account")
 	b.see("This server already has an owner. Sign in with that account.", "I forgot the password")
 	b.signIn("João", "correct horse")
-	b.see("Hello, João")
+	b.see(allGood)
 }
 
 func TestSignInWrongAndWait(t *testing.T) {
@@ -155,12 +155,13 @@ func TestSignInWrongAndWait(t *testing.T) {
 	}
 	d.fill("Password", "correct horse")
 	d.tap("Sign in")
-	d.see("Too many wrong tries. Wait 30 seconds, then try again.")
-	d.see("Wait 29 seconds")
+	left := `+document.querySelector('.problem').innerText.match(/^Too many wrong tries\. Wait (\d+) seconds, then try again\.$/)?.[1]`
+	d.wait("no wait", left+" > 10")
+	d.wait("it does not count", fmt.Sprintf("%s < %d", left, ask[int](d, left)))
 	s.later.Store(30)
 	d.do(chromedp.Reload())
 	d.signIn("João", "correct horse")
-	d.see("Hello, João")
+	d.see(allGood)
 }
 
 // The wait ends on the screen without a new page.
@@ -178,7 +179,7 @@ func TestWaitEnds(t *testing.T) {
 	time.Sleep(1200 * time.Millisecond)
 	d.notSee("Wait")
 	d.tap("Sign in")
-	d.see("Hello, João")
+	d.see(allGood)
 }
 
 func TestAccentsInTwoForms(t *testing.T) {
@@ -190,7 +191,7 @@ func TestAccentsInTwoForms(t *testing.T) {
 	d.do(chromedp.Click(field("Name")), command(input.InsertText, input.InsertTextParams{Text: "  Joa\u0303o "}))
 	d.fill("Password", "correct horse")
 	d.tap("Sign in")
-	d.see("Hello, João")
+	d.see(allGood)
 }
 
 func TestNameIsText(t *testing.T) {
@@ -199,7 +200,11 @@ func TestNameIsText(t *testing.T) {
 	s := newSite(t).withOwner(name)
 	d := s.device()
 	d.signIn(name, "correct horse")
-	d.see("Hello, " + name)
+	d.see(allGood)
+	d.tap("Server")
+	d.see(name)
+	d.open("You")
+	d.see(name + ", owner of this server")
 }
 
 func TestForgottenPassword(t *testing.T) {
@@ -207,7 +212,7 @@ func TestForgottenPassword(t *testing.T) {
 	s := newSite(t).withOwner("João")
 	other := s.device()
 	other.signIn("João", "correct horse")
-	other.see("Hello, João")
+	other.see(allGood)
 
 	d := s.device()
 	d.see("I forgot the password")
@@ -234,9 +239,9 @@ func TestForgottenPassword(t *testing.T) {
 	d.see("That is not the code. Tries left: 9.")
 	d.fill("Code", code)
 	d.tap("Save the new password")
-	d.see("Hello, João")
+	d.see(allGood)
 
-	other.tap("Sign out")
+	other.seeWithin(14*time.Second, "I forgot the password")
 	other.signIn("João", "correct horse")
 	other.see("The name or the password is not correct.")
 }
@@ -247,13 +252,13 @@ func TestSignedOutByAnotherDevice(t *testing.T) {
 	s := newSite(t).withOwner("João")
 	d := s.device()
 	d.signIn("João", "correct horse")
-	d.see("Hello, João")
+	d.see(allGood)
 	if _, err := s.store.ResetOwner(t.Context(), s.code(), "new password"); err != nil {
 		t.Fatal(err)
 	}
-	d.js("document.dispatchEvent(new Event('visibilitychange'))")
+	d.do(chromedp.Reload())
 	d.see("I forgot the password")
-	d.notSee("Hello")
+	d.notSee(allGood)
 }
 
 func TestBackKeyAfterSignOut(t *testing.T) {
@@ -261,13 +266,15 @@ func TestBackKeyAfterSignOut(t *testing.T) {
 	s := newSite(t).withOwner("João")
 	d := s.device()
 	d.signIn("João", "correct horse")
-	d.see("Hello, João")
-	d.tap("Sign out")
+	d.see(allGood)
+	d.signOut()
+	d.see("I forgot the password")
+	d.do(chromedp.NavigateBack()) // the address of a screen that is not for a guest
 	d.see("I forgot the password")
 	d.do(chromedp.Navigate("about:blank"))
 	d.js("setTimeout(() => history.back(), 20)") // the browser may take the page from its memory
 	d.see("I forgot the password")
-	d.notSee("Hello")
+	d.notSee(allGood)
 }
 
 func TestNoConnection(t *testing.T) {
@@ -275,14 +282,14 @@ func TestNoConnection(t *testing.T) {
 	s := newSite(t).withOwner("João")
 	d := s.device()
 	d.signIn("João", "correct horse")
-	d.see("Hello, João")
+	d.see(allGood)
 	guest := s.device()
 	guest.see("I forgot the password")
 
 	s.stopPanel()
-	d.js("document.dispatchEvent(new Event('visibilitychange'))")
+	d.do(chromedp.Reload())
 	d.see("The panel does not answer", "Try again in a minute.")
-	d.notSee("You are signed in")
+	d.notSee(allGood)
 	guest.fill("Name", "João")
 	guest.fill("Password", "correct horse")
 	guest.tap("Sign in")
@@ -292,15 +299,16 @@ func TestNoConnection(t *testing.T) {
 	}
 
 	s.startPanel()
-	d.tap("Try again")
-	d.see("Hello, João")
+	d.do(chromedp.Reload()) // this page is from the gate and has no key
+	d.see(allGood)
+	d.tap("Server")
+	d.see("Jobs")
+	d.open("You")
+	d.see("Sign out")
 	s.stopPanel()
 	s.stopGate()
 	d.tap("Sign out")
-	d.see("Cannot reach the server", "Check that your device is in the home network.")
-	d.notSee("You are signed in")
-	d.tap("Try again")
-	d.see("Cannot reach the server")
+	d.see("Cannot reach the server. Check that your device is in the home network.", "Sign out")
 	guest.tap("Sign in")
 	guest.see("Cannot reach the server")
 }
@@ -401,10 +409,9 @@ func TestKeyboardOnly(t *testing.T) {
 	d.keys(kb.Tab)
 	d.wantFocus("Create account")
 	d.keys(" ")
-	d.see("Hello, João")
-	d.wantFocus("Hello, João")
+	d.see(allGood)
+	d.wantFocus(allGood)
 	d.keys(kb.Tab)
-	d.wantFocus("Sign out")
 	if ring := ask[string](d, "getComputedStyle(document.activeElement).outlineStyle"); ring != "solid" {
 		t.Errorf("nobody sees the focus: %q", ring)
 	}
@@ -445,7 +452,7 @@ func TestLessMotion(t *testing.T) {
 	}
 	d.fill("Password", "correct horse")
 	d.tap("Sign in")
-	d.see("Hello, João")
+	d.see(allGood)
 }
 
 func TestOldPageLoadsAgain(t *testing.T) {
@@ -466,12 +473,13 @@ func TestOldPageLoadsAgain(t *testing.T) {
 const layout = `(() => {
 	const bad = [], wide = document.documentElement;
 	if (wide.scrollWidth > innerWidth) bad.push('scrolls to the side: ' + wide.scrollWidth);
-	for (const e of document.querySelectorAll('main *')) {
-		if (e.closest('svg, .knob') || !e.checkVisibility()) continue;
+	const tray = document.querySelector('dialog');
+	for (const e of (tray ?? document.querySelector('#app') ?? document.body).querySelectorAll('*')) {
+		if (e.closest('svg, .knob, .slot, .numbers') || !e.checkVisibility()) continue;
 		const r = e.getBoundingClientRect();
 		if (r.right > innerWidth + .5 || r.left < -.5) bad.push('outside: ' + e.className + ' ' + e.innerText);
-		if (e.matches('button, input') && r.height < 40) bad.push('too small: ' + r.height + ' ' + e.innerText);
-		if (e.matches('button, h1, p, label, code') && e.scrollWidth > Math.ceil(r.width) + 1) bad.push('cut off: ' + e.innerText);
+		if (e.matches('button, input, a') && r.height < 40) bad.push('too small: ' + r.height + ' ' + e.innerText);
+		if (e.matches('button:not(.row), a, h1, h2, p, label, code, small, .value, .words') && e.scrollWidth > Math.ceil(r.width) + 1) bad.push('cut off: ' + e.tagName + '.' + e.className + ' ' + e.scrollWidth + '>' + r.width + ' ' + e.innerText);
 	}
 	return bad.join('; ')
 })()`
@@ -529,20 +537,41 @@ func TestSizes(t *testing.T) {
 			d.see("Get back in")
 			return d
 		}},
-		{"hello", func(t *testing.T) *device {
+		{"you", func(t *testing.T) *device {
 			d := newSite(t).withOwner(long).device()
 			d.signIn(long, "correct horse")
-			d.see("Hello")
+			d.see(allGood)
+			d.js(`location.hash = "server/you"`)
+			d.see("owner of this server")
 			return d
 		}},
 		{"down", func(t *testing.T) *device {
 			s := newSite(t).withOwner("João")
 			d := s.device()
-			d.signIn("João", "correct horse")
-			d.see("Hello, João")
+			d.see("I forgot the password")
 			s.stopPanel()
-			d.tap("Sign out")
+			d.do(chromedp.Reload())
 			d.see("The panel does not answer")
+			return d
+		}},
+		{"home-lost", func(t *testing.T) *device {
+			s := newSite(t)
+			d := s.home()
+			d.see(allGood)
+			s.stopPanel()
+			s.stopGate()
+			d.js("(() => { const real = Date.now; Date.now = () => real() + 180000 })()")
+			d.js(hide)
+			d.js(show)
+			d.see("Cannot reach the server", "The last answer came 3 minutes ago.")
+			return d
+		}},
+		{"home-blind", func(t *testing.T) *device {
+			s := newSite(t)
+			d := s.home()
+			d.see(allGood)
+			s.facts.Store(nil)
+			d.seeWithin(14*time.Second, "It cannot read the server.")
 			return d
 		}},
 		{"loading", func(t *testing.T) *device {
@@ -550,6 +579,26 @@ func TestSizes(t *testing.T) {
 			d.see("Loading.")
 			return d
 		}},
+	}
+	for _, c := range situations {
+		screens = append(screens, struct {
+			name string
+			open func(t *testing.T) *device
+		}{c.name, func(t *testing.T) *device {
+			s := newSite(t)
+			s.lines.Store("app:recipes", []string{"10:21:07  Starting recipes", "10:21:08  Error: the database is not there (db:5432)"})
+			s.lines.Store("job:backup.service", []string{"03:30:00  The backup starts", "03:31:12  Fatal: the cloud refuses the key (403)"})
+			if !strings.HasSuffix(c.name, "gone") { // then the panel knew the disk before
+				s.with(aServer(c.changes...))
+			}
+			d := s.home()
+			d.see("Home Apps Server")
+			d.js(fmt.Sprintf("location.hash = %q", c.place))
+			s.with(aServer(c.changes...))
+			d.do(chromedp.Reload())
+			d.see(c.see)
+			return d
+		}})
 	}
 	pictures := os.Getenv("PICTURES") // a folder, to look at the screens
 	for _, screen := range screens {
@@ -560,6 +609,8 @@ func TestSizes(t *testing.T) {
 			for _, light := range []string{"light", "dark"} {
 				for _, px := range [][2]int64{{320, 568}, {390, 844}, {820, 1180}, {1100, 800}, {1440, 900}} {
 					d.do(size(px[0], px[1]), theme(light))
+					d.js("new Promise(drawn => requestAnimationFrame(() => requestAnimationFrame(drawn)))")
+					d.rests()
 					if bad := ask[string](d, layout); bad != "" {
 						t.Errorf("%s, %d px: %s", light, px[0], bad)
 					}

@@ -1,0 +1,22 @@
+// The icon family: a 22 px grid, one line weight, round ends as a slot, and one solid dot: the screw.
+export default {
+  home: '<path d="M3.5 9.9 11 4l7.5 5.9v7a1.6 1.6 0 0 1-1.6 1.6H5.1a1.6 1.6 0 0 1-1.6-1.6z"/><path d="M7.4 13.6h7.2"/><circle class="s" cx="9.3" cy="13.6" r="1.9"/>',
+  apps: '<rect x="3.3" y="3.3" width="6.2" height="6.2" rx="1.7"/><rect x="12.5" y="3.3" width="6.2" height="6.2" rx="1.7"/><rect x="3.3" y="12.5" width="6.2" height="6.2" rx="1.7"/><circle class="s" cx="15.6" cy="15.6" r="2.6"/>',
+  server: '<rect x="3" y="3.8" width="16" height="14.4" rx="1.7"/><path d="M6.4 8.5h9.2M6.4 13.5h9.2"/><circle class="s" cx="13.2" cy="8.5" r="1.9"/><circle class="s" cx="8.8" cy="13.5" r="1.9"/>',
+  disk: '<rect x="2.8" y="6" width="16.4" height="10" rx="1.7"/><path d="M9.7 11h6"/><circle class="s" cx="6.5" cy="11" r="1.3"/>',
+  clock: '<circle cx="11" cy="11" r="7.7"/><path d="M11 6.7V11l2.9 2"/>',
+  lock: '<rect x="4" y="9.6" width="14" height="9" rx="1.7"/><path d="M7.2 9.4V7.1a3.8 3.8 0 0 1 7.6 0v2.3"/><circle class="s" cx="11" cy="14.1" r="1.8"/>',
+  shield: '<path d="M11 3 4.3 5.5v5c0 4 2.8 6.9 6.7 8.5 3.9-1.6 6.7-4.5 6.7-8.5v-5z"/><path d="m8 10.9 2.2 2.2 3.9-4"/>',
+  person: '<circle cx="11" cy="7.3" r="3.7"/><path d="M4 18.5c.4-3.6 3.2-5.7 7-5.7s6.6 2.1 7 5.7"/>',
+  net: '<path d="M11 6.7v3.9M5.5 15.3v-2.2a1.6 1.6 0 0 1 1.6-1.6h7.8a1.6 1.6 0 0 1 1.6 1.6v2.2"/><circle class="s" cx="11" cy="4.9" r="1.9"/><circle class="s" cx="5.5" cy="16.7" r="1.9"/><circle class="s" cx="16.5" cy="16.7" r="1.9"/>',
+  chip: '<rect x="5.5" y="5.5" width="11" height="11" rx="1.7"/><path d="M8.3 5.3v-2M13.7 5.3v-2M8.3 18.7v-2M13.7 18.7v-2M5.3 8.3h-2M5.3 13.7h-2M18.7 8.3h-2M18.7 13.7h-2"/><circle class="s" cx="11" cy="11" r="1.8"/>',
+  log: '<path d="m4.5 6.5 4 4-4 4M11 15.5h6.5"/>',
+  open: '<path d="M9.5 4.5h-4a1.7 1.7 0 0 0-1.7 1.7v10.3a1.7 1.7 0 0 0 1.7 1.7h10.3a1.7 1.7 0 0 0 1.7-1.7v-4"/><path d="M13 3.8h5.2V9M18 4l-7.3 7.3"/>',
+  health: '<path d="M2.8 11.5h3.9l2-5.5 3.6 10.5 2.2-5h4.7"/>',
+  copies: '<rect x="7.4" y="3" width="11.6" height="11.6" rx="1.7"/><path d="M14.6 17.6v.2a1.7 1.7 0 0 1-1.7 1.7H4.7A1.7 1.7 0 0 1 3 17.8V9.6a1.7 1.7 0 0 1 1.7-1.7h.2"/><circle class="s" cx="13.2" cy="8.8" r="1.5"/>',
+  cloud: '<path d="M6.3 17.3a3.9 3.9 0 0 1-.5-7.8 5.3 5.3 0 0 1 10.3-.9 4.4 4.4 0 0 1-.4 8.7z"/><path d="M8.6 13.3h4.8"/><circle class="s" cx="11" cy="13.3" r="1.7"/>',
+  files: '<path d="M2.8 6.2a1.7 1.7 0 0 1 1.7-1.7h3.4l2.1 2.4h7.5a1.7 1.7 0 0 1 1.7 1.7v7.2a1.7 1.7 0 0 1-1.7 1.7h-13a1.7 1.7 0 0 1-1.7-1.7z"/><path d="M6.2 13.3h9.6"/><circle class="s" cx="12.4" cy="13.3" r="1.9"/>',
+  power: '<path d="M11 3.3v7"/><path d="M6.5 6.1a7 7 0 1 0 9 0"/>',
+  next: '<path d="M8.5 5.5 14 11l-5.5 5.5"/>',
+  x: '<path d="m5.5 5.5 11 11M16.5 5.5l-11 11"/>',
+}

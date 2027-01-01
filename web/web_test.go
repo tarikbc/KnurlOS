@@ -171,6 +171,13 @@ func TestWords(t *testing.T) {
 		t.Fatal(err)
 	}
 	used := map[string]bool{}
+	use := func(path, key string) {
+		used[key], used[key+".one"] = true, true // one thing can have its own words
+		if _, ok := all[key]; !ok {
+			t.Errorf("%s: %q is not in words/en.json", path, key)
+		}
+	}
+	changes := regexp.MustCompile(`\$\{[^}]*\}`)
 	look := func(dir, ext string, form *regexp.Regexp) {
 		filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || filepath.Ext(path) != ext || strings.HasSuffix(path, "_test.go") {
@@ -181,23 +188,62 @@ func TestWords(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, m := range form.FindAllStringSubmatch(string(b), -1) {
-				used[m[1]] = true
-				if _, ok := all[m[1]]; !ok {
-					t.Errorf("%s: %q is not in words/en.json", path, m[1])
+				if !strings.Contains(m[1], "${") {
+					use(path, m[1])
+					continue
+				}
+				// t(`app.${state}.short`) uses all texts of this form.
+				parts := changes.Split(m[1], -1)
+				for i := range parts {
+					parts[i] = regexp.QuoteMeta(parts[i])
+				}
+				form, some := regexp.MustCompile("^"+strings.Join(parts, `[^.]+`)+"$"), false
+				for key := range all {
+					if form.MatchString(key) {
+						use(path, key)
+						some = true
+					}
+				}
+				if !some {
+					t.Errorf("%s: no text is like %s", path, m[1])
 				}
 			}
 			return nil
 		})
 	}
 	look("src", ".js", regexp.MustCompile(`\bt\('([^']+)'`))
+	look("src", ".js", regexp.MustCompile("\\bt\\(`([^$`][^`]*)`"))
 	look("src", ".html", regexp.MustCompile(`\{\{t:([^}]+)\}\}`))
 	look("../cmd", ".go", regexp.MustCompile(`words\.T\("([^"]+)"`))
 	look("../internal", ".go", regexp.MustCompile(`words\.T\("([^"]+)"`))
 	// A finding of the judge names its texts by its key.
-	finding := regexp.MustCompile(`^(` + strings.ReplaceAll(strings.Join(judge.Keys, "|"), ".", `\.`) + `)\.(title|text|do|safe|more|unknown|rest|free)(\.one)?$|^what\.`)
+	finding := regexp.MustCompile(`^(` + strings.ReplaceAll(strings.Join(judge.Keys, "|"), ".", `\.`) + `)\.(title|text|all|do|short|safe|more|unknown|rest|free)(\.one)?$|^what\.`)
 	for key := range all {
 		if !used[key] && !finding.MatchString(key) {
 			t.Errorf("nobody uses %q", key)
+		}
+	}
+}
+
+// The page asks for all its files at once. A file that is not in this list comes
+// only after another one, and that costs time on a slow network.
+func TestPageAsksForAllScripts(t *testing.T) {
+	page, err := os.ReadFile("src/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scripts, err := filepath.Glob("src/*.js")
+	if err != nil || len(scripts) == 0 {
+		t.Fatal(scripts, err)
+	}
+	for _, path := range append(scripts, "src/words.js") {
+		if name := filepath.Base(path); name != "app.js" && !strings.Contains(string(page), `<link rel="modulepreload" href="/a/{{v}}/`+name+`">`) {
+			t.Errorf("index.html does not ask for %s", name)
+		}
+	}
+	for _, m := range regexp.MustCompile(`modulepreload" href="/a/\{\{v\}\}/([^"]+)"`).FindAllStringSubmatch(string(page), -1) {
+		if _, err := os.Stat("src/" + m[1]); err != nil && m[1] != "words.js" {
+			t.Errorf("index.html asks for %s, and there is none", m[1])
 		}
 	}
 }

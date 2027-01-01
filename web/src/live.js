@@ -1,0 +1,94 @@
+// The answers of the server. The page asks every 10 seconds, only while somebody
+// looks at it. Each answer also proves that the server lives.
+import {call} from './api.js'
+import {lost} from './form.js'
+import {moment, setClock} from './format.js'
+
+const often = 10e3, soon = 3e3 // between two questions, and after one without an answer
+const patience = 25e3          // an older answer says nothing about now
+const oneTry = 12e3, wakes = 8e3
+
+let frame = null               // {draw, tick, out}, while somebody is signed in
+let server = null, last = 0    // the last good answer, and when it came
+let fault = null               // the bad answer after it
+let waits = 0                  // since when we wait for an answer, by performance.now()
+let question = null, round = 0 // an answer to an old question does not count
+let next, beat
+
+const visible = () => document.visibilityState == 'visible'
+
+// now says what the screen may show:
+// "good": the answer is fresh. "wait": it is old or there is none, and a new one comes.
+// "blind": the panel answers, but it cannot see the server. "lost": no answer.
+export function now() {
+  const age = Math.max(0, Date.now() - last), gone = fault && lost(fault)
+  let mode = 'good'
+  if (fault && !gone) mode = 'blind'
+  else if (age > patience) mode = gone || waits && performance.now() - waits > wakes ? 'lost' : 'wait'
+  return {server, age, mode, why: gone || lost({status: 0})}
+}
+
+// ask gives true if there was a good answer. fresh is for a question that must
+// not take the answer of an older one.
+export function ask(fresh) {
+  if (question && !fresh) return question
+  clearTimeout(next)
+  waits ||= performance.now()
+  const mine = ++round
+  return question = call('/api/server', null, oneTry).then(answer => {
+    if (mine != round || !frame) return false
+    question = null
+    if (answer.status == 401) {
+      frame.out()
+      return false
+    }
+    if (answer.ok) {
+      server = answer.data
+      server.now = moment(server.now)
+      setClock(server.now)
+      last = Date.now()
+      fault = null
+      waits = 0
+    } else fault = answer
+    plan(answer.ok ? often : soon)
+    frame.draw()
+    return answer.ok
+  })
+}
+
+function plan(ms) {
+  clearTimeout(next)
+  if (visible()) next = setTimeout(ask, ms)
+}
+
+// look starts and stops with the eyes of the person.
+function look() {
+  clearTimeout(next)
+  clearInterval(beat)
+  if (!frame || !visible()) return
+  beat = setInterval(() => frame.tick(), 1000)
+  const age = Date.now() - last
+  if (age < often) return plan(often - Math.max(0, age))
+  // A question from before the sleep may never get an answer.
+  fault = null
+  waits = 0
+  ask(true)
+  if (server) frame.draw()
+}
+
+export function start(f) {
+  frame = f
+  look()
+}
+
+// stop also forgets the server: after the sign-out nothing of it stays.
+export function stop() {
+  frame = server = fault = question = null
+  last = waits = 0
+  round++
+  look()
+}
+
+document.addEventListener('visibilitychange', look)
+addEventListener('pageshow', event => event.persisted && look())
+addEventListener('online', () => frame && fault && ask(true))
