@@ -13,7 +13,7 @@ type facts struct {
 	Storages struct {
 		Problem string
 		Values  []struct {
-			Path, Kind        string
+			ID, Path, Kind    string
 			Used, Free        uint64
 			Spare, Want, Have int
 			ReadOnly, Fixed   bool
@@ -40,8 +40,12 @@ type facts struct {
 		Problem string
 		Values  struct{ Total, Used, Free uint64 }
 	}
-	Apps, Machines struct{ Problem string }
-	Jobs           struct {
+	Apps struct {
+		Problem string
+		Values  []app
+	}
+	Machines struct{ Problem string }
+	Jobs     struct {
 		Problem string
 		Values  []job
 	}
@@ -49,6 +53,14 @@ type facts struct {
 		Problem string
 		Values  []string
 	}
+}
+
+type app struct {
+	ID, State  string
+	Tries      int
+	Memory     uint64
+	Ports      []int
+	Containers []string
 }
 
 type job struct {
@@ -72,8 +84,8 @@ func (v *VM) look() (f facts) {
 type status struct {
 	Now      time.Time
 	Findings []struct {
-		Key, About string
-		Values     map[string]string
+		Key, Light, About string
+		Values            map[string]string
 	}
 	Facts struct {
 		Host                                                            string
@@ -98,6 +110,15 @@ func (s status) keys() string {
 	return strings.Join(keys, ", ")
 }
 
+func (f facts) app(t *testing.T, id string) app {
+	t.Helper()
+	i := slices.IndexFunc(f.Apps.Values, func(a app) bool { return a.ID == id })
+	if i < 0 {
+		t.Fatalf("no app %s in %+v", id, f.Apps)
+	}
+	return f.Apps.Values[i]
+}
+
 func (f facts) job(t *testing.T, id string) job {
 	t.Helper()
 	i := slices.IndexFunc(f.Jobs.Values, func(j job) bool { return j.ID == id })
@@ -110,7 +131,7 @@ func (f facts) job(t *testing.T, id string) job {
 // TestLook reads a real server with the real programs of Debian.
 func TestLook(t *testing.T) {
 	t.Parallel()
-	v := server(t)
+	v := server(t, disk{"nvme", 64 << 20, "TEST-1"})
 	v.must(`sudo sh -ec '
 		unit() { printf "%b" "$2" >/etc/systemd/system/$1; }
 		unit good.service "[Unit]\nDescription=Copy of the photos\n[Service]\nType=oneshot\nExecStart=/bin/echo done\n"

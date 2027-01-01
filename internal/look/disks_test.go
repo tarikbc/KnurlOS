@@ -2,10 +2,12 @@ package look
 
 import (
 	"context"
+	"errors"
 	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -123,6 +125,118 @@ func TestWantAndHave(t *testing.T) {
 	}
 }
 
+// md and Btrfs write down how many disks they have. For LVM we only count the ones
+// that are here, so a disk that is pulled out of it is missing in our count too.
+func TestWhoCountsTheDisks(t *testing.T) {
+	for name, want := range map[string]bool{"md-btrfs": true, "luks-btrfs": true, "four-disks": true, "one-ext4": true, "lvm": false} {
+		if got := dataOf(t, server(t, name)).Counted; got != want {
+			t.Errorf("%s: %v, want %v", name, got, want)
+		}
+	}
+	if s := dataOf(t, server(t, "lvm")); s.Want != 2 || s.Have != 2 || len(s.Disks) != 2 || s.Spare != 0 {
+		t.Errorf("%+v", s)
+	}
+}
+
+// Files that had one copy on a disk that is gone are lost. To say that they are
+// safe is the worst that the panel can do.
+func TestLost(t *testing.T) {
+	for _, c := range []struct {
+		name, server string
+		change       []string
+		lost         bool
+		spare        int
+	}{
+		{"all is here", "md-btrfs", nil, false, 1},
+		{"one of two copies", "md-degraded", nil, false, 0},
+		{"one of two copies by Btrfs", "btrfs-missing", nil, false, 0},
+		{"the files have one copy, only the lists have two", "btrfs-missing", []string{"allocation/data/raid1/", "allocation/data/single/"}, true, 0},
+		{"raid0", "md-degraded", []string{"level --\nraid1", "level --\nraid0"}, true, 0},
+		{"raid5 without two disks", "md-degraded", []string{"level --\nraid1", "level --\nraid5", "raid_disks --\n2", "raid_disks --\n3"}, true, 0},
+		{"raid6 without two disks", "md-degraded", []string{"level --\nraid1", "level --\nraid6", "raid_disks --\n2", "raid_disks --\n3"}, false, 0},
+		// Two of four can stop if they are not a pair. md does not say which ones are.
+		{"raid10 without two disks", "md-btrfs", []string{"level --\nraid1", "level --\nraid10", "raid_disks --\n2", "raid_disks --\n4"}, false, -1},
+		{"raid10 without three disks", "md-degraded", []string{"level --\nraid1", "level --\nraid10", "raid_disks --\n2", "raid_disks --\n4"}, true, 0},
+	} {
+		if s := dataOf(t, server(t, c.server, c.change...)); s.Lost != c.lost || s.Spare != c.spare {
+			t.Errorf("%s: lost %v, spare %d, not %v and %d (%d of %d)", c.name, s.Lost, s.Spare, c.lost, c.spare, s.Have, s.Want)
+		}
+	}
+	// Btrfs with one disk left writes new files with one copy, on the disk that is
+	// here. So with both kinds of files nobody knows if some are lost.
+	root := server(t, "btrfs-missing")
+	put(t, root, "sys/fs/btrfs/d47a0000-0000-4000-8000-0000000000d1/allocation/data/single/total_bytes", "1073741824\n")
+	if s := dataOf(t, root); s.Lost || s.Spare != -1 {
+		t.Errorf("new files with one copy: lost %v, spare %d", s.Lost, s.Spare)
+	}
+}
+
+// The list of mounts names one device of a Btrfs. This one can be the disk that is
+// pulled out. Linux keeps the LUKS device above it, without a disk.
+func TestTheNamedDiskIsGone(t *testing.T) {
+	text, err := os.ReadFile("testdata/luks-btrfs.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, to := strings.Index(string(text), `  {"name": "sda"`), strings.Index(string(text), `  {"name": "sdb"`)
+	without := string(text[:from]) + "%s" + string(text[to:])
+	for name, line := range map[string]string{
+		"the LUKS device stays":       `{"name": "data1", "kname": "dm-0", "maj:min": "253:0", "type": "crypt", "size": 12000000000000, "fstype": "btrfs", "label": "data", "uuid": "d47a0000-0000-4000-8000-0000000000d1"},`,
+		"and nobody knows what it is": `{"name": "data1", "kname": "dm-0", "maj:min": "253:0", "type": "crypt", "size": 12000000000000, "fstype": null, "label": null, "uuid": null},`,
+		"lsblk does not show it":      "",
+	} {
+		root := unpack(t, strings.Replace(strings.Replace(without, "%s", line, 1), "-- sys/block/sda/device/ --\n", "", 1))
+		put(t, root, "sys/fs/btrfs/d47a0000-0000-4000-8000-0000000000d1/devices/dm-0/dm/name", "data1\n")
+		storages, disks := disksOf(t, root)
+		if len(storages) != 2 || len(disks) != 2 {
+			t.Errorf("%s: %d storages, %d disks", name, len(storages), len(disks))
+			continue
+		}
+		if s := storages[0]; s.Name != "data" || s.Want != 2 || s.Have != 1 || s.Spare != 0 || s.Lost || !slices.Equal(s.Disks, []string{diskB}) {
+			t.Errorf("%s: %+v", name, s)
+		}
+	}
+}
+
+// Linux names a Btrfs as somebody named it before, also by a link that can go.
+func TestBtrfsNamedByALink(t *testing.T) {
+	const link = "/dev/disk/by-id/ata-EXAMPLE"
+	named := func() string {
+		root := server(t, "btrfs-two-profiles", " - btrfs /dev/sda1 ", " - btrfs "+link+" ")
+		put(t, root, "btrfs-devices", "1 "+link+"\n")
+		put(t, root, "sys/fs/btrfs/d47a0000-0000-4000-8000-0000000000d1/devinfo/1/error_stats", "write_errs 3\n")
+		return root
+	}
+	root := named()
+	if err := errors.Join(os.MkdirAll(filepath.Join(root, "dev/disk/by-id"), 0o755), os.Symlink("../../sda1", filepath.Join(root, link))); err != nil {
+		t.Fatal(err)
+	}
+	if s := dataOf(t, root); s.Name != "data" || len(s.Disks) != 2 || s.Faults[diskA] != 3 {
+		t.Errorf("%+v", s)
+	}
+	// udev took the link away, and only the kernel knows what this is.
+	root = named()
+	put(t, root, "btrfs-ids", "/media/data d47a0000-0000-4000-8000-0000000000d1\n")
+	if s := dataOf(t, root); s.Name != "data" || len(s.Disks) != 2 {
+		t.Errorf("%+v", s)
+	}
+}
+
+// One path that nobody can open must not hide all the disks.
+func TestOneMountThatNobodyCanOpen(t *testing.T) {
+	// The storage has three paths, and the shortest one does not open.
+	s := dataOf(t, server(t, "md-btrfs", "\n/media/data ", "\n/other "))
+	if s.Path != "/media/data" || s.Problem != Unreadable || s.Used != 0 || s.Spare != 1 || len(s.Disks) != 2 {
+		t.Errorf("no path opens: %+v", s)
+	}
+	root := server(t, "one-ext4", "\n/media/films ", "\n/srv/films ")
+	text, _ := os.ReadFile(filepath.Join(root, "proc/self/mountinfo"))
+	put(t, root, "proc/self/mountinfo", string(text)+"31 22 8:1 / /srv/films rw,relatime shared:9 - ext4 /dev/sda1 rw\n")
+	if s := dataOf(t, root); s.Problem != "" || s.Used == 0 {
+		t.Errorf("another path opens: %+v", s)
+	}
+}
+
 // A disk that comes back after Btrfs went on without it holds old files.
 func TestDiskThatCameBack(t *testing.T) {
 	s := dataOf(t, server(t, "btrfs-two-profiles",
@@ -188,6 +302,50 @@ func TestDiskIDs(t *testing.T) {
 	}
 }
 
+// A disk that came a moment ago has no serial number yet. With only its model as a
+// name, the panel would look for it for ever.
+func TestEarlyDisk(t *testing.T) {
+	const ready = `"serial": "EX9PX4", "wwn": "` + diskB + `"`
+	early := func(files []string, change ...string) bool {
+		root := server(t, "md-btrfs", change...)
+		for _, f := range files {
+			put(t, root, f, "x\n")
+		}
+		_, disks := disksOf(t, root)
+		return disks[slices.IndexFunc(disks, func(d Disk) bool { return d.Device == "sdb" })].Early
+	}
+	udev := []string{"run/udev/data/b8:0", "run/udev/data/b179:0"}
+	if !early(udev, ready, `"serial": null, "wwn": null`) {
+		t.Error("udev did not read it yet")
+	}
+	if early(append(udev, "run/udev/data/b8:16"), ready, `"serial": null, "wwn": null`) {
+		t.Error("udev read it, and it has no serial number")
+	}
+	if early(udev) {
+		t.Error("it has its number")
+	}
+	if early(nil, ready, `"serial": null, "wwn": null`) {
+		t.Error("a server without udev")
+	}
+}
+
+// A memory card in a reader goes and comes, as a USB stick does. The built-in
+// storage of a small server is the same kind of device, and it stays.
+func TestMemoryCard(t *testing.T) {
+	for _, c := range []struct {
+		kind, want string
+		outside    bool
+	}{{"SD", "sd", true}, {"MMC", "card", false}, {"", "card", false}} {
+		root := server(t, "plain")
+		if c.kind != "" {
+			put(t, root, "sys/block/mmcblk0/device/type", c.kind+"\n")
+		}
+		if _, disks := disksOf(t, root); disks[0].Kind != c.want || disks[0].Outside != c.outside {
+			t.Errorf("%q: %+v", c.kind, disks[0])
+		}
+	}
+}
+
 func TestLockedDisk(t *testing.T) {
 	storages, disks := disksOf(t, server(t, "luks-closed"))
 	if len(storages) != 1 || !storages[0].System {
@@ -236,6 +394,16 @@ func TestOutsideDisk(t *testing.T) {
 	for _, d := range disks {
 		if d.Outside != (d.Kind == "hdd") {
 			t.Errorf("%+v", d)
+		}
+	}
+}
+
+// Many people write a path with "/" at its end.
+func TestFstabPath(t *testing.T) {
+	const line = "/media/films ext4 defaults"
+	for _, path := range []string{"/media/films/", "/media//films"} {
+		if s := dataOf(t, server(t, "one-ext4", line, path+" ext4 defaults")); !s.Fixed {
+			t.Errorf("%s: %+v", path, s)
 		}
 	}
 }

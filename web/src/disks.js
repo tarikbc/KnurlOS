@@ -2,13 +2,13 @@
 import {call} from './api.js'
 import {about, blind, box, detail, faults, headline} from './findings.js'
 import {form, link, note, problem} from './form.js'
-import {size, whole} from './format.js'
+import {moment, on, size, whole} from './format.js'
 import {gauge, list, none, only, row, section} from './parts.js'
 import {h, led, t} from './ui.js'
 
 /* ---------- Which disk is what ---------- */
 
-const storagesOf = (server, disk) => (server.facts.storages.values ?? []).filter(s => s.disks?.includes(disk.id) || s.id == disk.in)
+const storagesOf = (server, disk) => (server.facts.storages.values ?? []).filter(s => s.disks?.includes(disk.id) || disk.in?.includes(s.id))
 
 // storageOf gives the storage that counts: the one with the files of the owner.
 const storageOf = (server, disk) => storagesOf(server, disk).sort((a, b) => a.system - b.system)[0]
@@ -21,8 +21,8 @@ function every(server) {
 
 const isSystem = (server, d) => storageOf(server, d)?.system || d.kind == 'card' && !storageOf(server, d)
 
-// A guest is a disk on USB that may go at any time.
-const isGuest = (server, d) => d.outside && !storageOf(server, d)?.fixed
+// A guest is a disk on USB or a memory card that may go at any time.
+const isGuest = (server, d) => d.outside && !storageOf(server, d)?.fixed && !storageOf(server, d)?.system
 
 const isEmpty = (server, d) => !d.gone && !d.locked && !storageOf(server, d)
 
@@ -33,7 +33,7 @@ function shown(server) {
   return files.length ? files : own
 }
 
-const holds = (disks, s) => disks.some(d => s.disks?.includes(d.id) || d.in == s.id)
+const holds = (disks, s) => disks.some(d => s.disks?.includes(d.id) || d.in?.includes(s.id))
 
 // dataStorages gives the storages of the disks on the plate, so the words fit the gauges.
 export function dataStorages(server) {
@@ -43,18 +43,21 @@ export function dataStorages(server) {
 
 /* ---------- What we may say about them ---------- */
 
+// Memory on a card does not say how it is.
+const silent = d => d.kind == 'card' || d.kind == 'sd'
+
 // healthOf gives the values of a disk. It says why there are none, so that old
 // values never look good.
 function healthOf(server, disk) {
   const {problem, values} = server.facts.health, h = values?.[disk.id]
-  if (problem == 'reading' && disk.kind != 'card') return {missing: t('disk.reading')}
-  if (h?.problem || blind(server, 'healths') && disk.kind != 'card') return {missing: t('disk.unread')}
+  if (problem == 'reading' && !silent(disk)) return {missing: t('disk.reading')}
+  if (h?.problem || blind(server, 'healths') && !silent(disk)) return {missing: t('disk.unread')}
   return h ?? {missing: ''}
 }
 
 // healthy says that each disk with such values was read and is good.
 export const healthy = server => {
-  const all = (server.facts.disks.values ?? []).filter(d => d.kind != 'card').map(d => healthOf(server, d))
+  const all = (server.facts.disks.values ?? []).filter(d => !silent(d)).map(d => healthOf(server, d))
   return all.length > 0 && all.every(h => h.missing == null && !h.asleep && !h.failing && !h.bad) && !faults(server, 'disks').length
 }
 
@@ -64,7 +67,7 @@ function state(server, disk) {
   if (disk.locked) return ['', t('disk.locked')]
   const health = healthOf(server, disk), worst = about(server, 'disk', disk.id)[0]?.light
   if (health.missing != null) return [worst ?? '', health.missing]
-  if (health.asleep) return [worst ?? 'ok', t('disk.sleeps')]
+  if (health.asleep) return [worst ?? (moment(health.read) ? 'ok' : ''), t('disk.sleeps')]
   return [worst ?? 'ok', health.temp ? t('disk.temp', {n: health.temp}) : t('disk.good')]
 }
 
@@ -73,7 +76,7 @@ const unsure = ['disk.gone', 'raid.missing', 'storage.readonly', 'disk.failing',
 
 // copies says how many disks can stop, or nothing while a finding makes it uncertain.
 export function copies(server, s) {
-  if (server.findings.some(f => unsure.includes(f.key) && f.in == s.id)) return ''
+  if (server.findings.some(f => unsure.includes(f.key) && f.in.includes(s.id))) return ''
   if (s.spare < 0) return t('copies.unknown')
   if (s.spare == 0) return s.want > 1 ? t('copies.one.many') : t('copies.one')
   if (s.spare == 1) return s.want == 2 ? t('copies.both') : t('copies.any')
@@ -82,12 +85,12 @@ export function copies(server, s) {
 
 // A RAID 5 or 6 has no copies: each file lies on all disks, with some spare parts.
 function layout(s) {
-  if (s.spare < 0) return t('layout.unknown')
+  if (s.spare < 0 || s.lost) return t('layout.unknown')
   if (s.layers?.some(l => /raid ?[56]/i.test(l))) return t('layout.spread', {n: s.want})
   return t(`layout.${Math.min(s.spare, 3)}`)
 }
 
-export const space = s => [h('b', {}, t('space.used', {size: size(s.used)})), t('space.free', {size: size(s.free)})]
+export const space = s => s.problem ? t('space.unknown') : [h('b', {}, t('space.used', {size: size(s.used)})), t('space.free', {size: size(s.free)})]
 
 /* ---------- The plate ---------- */
 
@@ -117,9 +120,10 @@ function healthRows(server, d) {
   const v = healthOf(server, d)
   if (v.missing === '' || d.gone) return []
   if (v.missing) return [row({key: 'health', before: 'health', title: t('disk.health'), value: v.missing, light: '', strong: true})]
-  const [light, words] = v.failing ? ['bad', t('disk.fails')] : v.bad ? ['warn', t('disk.bad', {n: v.bad})] : v.asleep ? ['', t('disk.notread')] : ['ok', t('disk.good')]
+  const read = moment(v.read) // it says nothing now, and this is what it said then
+  const [light, words] = v.failing ? ['bad', t('disk.fails')] : v.bad ? ['warn', t('disk.bad', {n: v.bad})] : v.asleep && !read ? ['', t('disk.notread')] : ['ok', t('disk.good')]
   return [
-    row({key: 'health', before: 'health', title: t('disk.health'), value: words, light, strong: true}),
+    row({key: 'health', before: 'health', title: t('disk.health'), text: read ? t('disk.read', {date: on(read)}) : null, value: words, light, strong: true}),
     v.asleep && row({key: 'sleep', before: 'disk', title: t('disk.sleeping'), text: t('disk.sleeping.text')}),
     v.temp > 0 && row({key: 'temp', before: 'disk', title: t('disk.temperature'), text: v.tempLimit > 0 ? t('disk.limit', {n: v.tempLimit}) : null, value: t('disk.temp', {n: v.temp}), strong: true}),
     v.hours > 0 && row({key: 'hours', before: 'clock', title: t('disk.hours'), value: t('disk.hours.n', {n: whole(v.hours)}), strong: true}),
@@ -182,12 +186,12 @@ export function disksScreen(server, open, panel) {
       h('div', {class: 'pair'}, h('h2', {class: 'name'}, data.length > 1 ? s.name : layout(s)), h('span', {class: 'tech'}, s.layers?.join(', '))),
       plate(server, tap, all.filter(d => holds([d], s))),
       h('p', {class: 'caption'}, space(s), h('small', {}, words)),
-      list(server.findings.filter(f => f.in == s.id).map(line), work(s)))
+      list(server.findings.filter(f => f.in.includes(s.id)).map(line), work(s)))
   }
   // These are not on a plate: the system, a stick, and a disk without files that we can read.
   const other = [
     ...(storages.values ?? []).filter(s => !data.includes(s)).map(s => {
-      const d = all.find(d => holds([d], s)), text = t('space.of', {used: size(s.used), all: size(s.used + s.free)})
+      const d = all.find(d => holds([d], s)), text = s.problem ? t('space.unknown') : t('space.of', {used: size(s.used), all: size(s.used + s.free)})
       return row({key: s.id, before: s.system ? 'server' : 'disk', title: s.name, text: d && d.name != s.name ? `${d.name}, ${text}` : text, open: d && (() => tap(d))})
     }),
     ...all.filter(d => isEmpty(server, d) && d.kind != 'card').map(d => row({key: d.id, before: 'disk', title: d.name, text: t('disk.nofiles', {size: size(d.size)}), open: () => tap(d)})),

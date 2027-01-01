@@ -46,7 +46,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # "vm" installs and removes the package, "weight" measures it for 10 minutes.
+        # "vm" installs and removes the package and looks at real disks and apps,
+        # "weight" measures it for 10 minutes.
         test: [vm, weight]
     name: ${{ matrix.test }}
     runs-on: ubuntu-24.04

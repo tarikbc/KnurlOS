@@ -20,6 +20,13 @@ var left struct {
 	commands map[string]bool
 }
 
+// Hangs says that a program of ours does not end.
+func Hangs() bool {
+	left.Lock()
+	defer left.Unlock()
+	return len(left.commands) > 0
+}
+
 func killNow(p *os.Process) { p.Kill() }
 
 var kill = killNow

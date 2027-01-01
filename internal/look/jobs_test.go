@@ -165,6 +165,134 @@ func TestJobRuns(t *testing.T) {
 	}
 }
 
+// A timer can start a job that systemd then skips: a condition is not met, or
+// another unit has a fault. systemd says "success", and the last good run stays.
+func TestJobIsSkipped(t *testing.T) {
+	ran := func(start, end time.Duration) []string {
+		return []string{"ExecMainStartTimestamp=" + ago(start), "ExecMainExitTimestamp=" + ago(end)}
+	}
+	trigger := func(d time.Duration) string { return "LastTriggerUSec=" + ago(d) }
+	for _, c := range []struct {
+		name      string
+		timer     string
+		service   []string
+		journal   string
+		skipped   time.Duration
+		nothing   bool
+		lastKnown string
+	}{
+		{"nine nights", trigger(14 * time.Hour), ran(9*24*time.Hour, 9*24*time.Hour-time.Hour), "", 14 * time.Hour, false, "ok"},
+		{"since the server started", trigger(30 * time.Minute), nil, message(starting, 21*time.Hour) + message(finished, 20*time.Hour), 30 * time.Minute, false, "ok"},
+		{"and the journal knows no run", trigger(30 * time.Minute), nil, "", 30 * time.Minute, false, "unknown"},
+		{"it ran", trigger(2 * time.Hour), ran(2*time.Hour, time.Hour), "", 0, true, "ok"},
+		{"it was quick", trigger(2 * time.Hour), ran(2*time.Hour, 2*time.Hour), "", 0, true, "ok"},
+		{"somebody started it after that", trigger(14 * time.Hour), ran(2*time.Hour, time.Hour), "", 0, true, "ok"},
+		{"the last run was so long that the timer came again", trigger(5 * time.Hour), ran(30*time.Hour, 2*time.Hour), "", 0, true, "ok"},
+		{"the timer starts it now", trigger(20 * time.Second), ran(26*time.Hour, 25*time.Hour), "", 0, true, "ok"},
+		{"before the server started, and the journal is empty", trigger(14 * time.Hour), nil, "", 0, true, "unknown"},
+	} {
+		root, _ := systemd(t, daily("a", c.timer), service("a", c.service...), "[]", map[string]string{"a.service": c.journal})
+		if j := jobsOf(t, root)["a.service"]; j.Skipped.IsZero() != c.nothing || !c.nothing && !near(j.Skipped, c.skipped) || j.Result != c.lastKnown {
+			t.Errorf("%s: %+v", c.name, j)
+		}
+	}
+}
+
+// Nobody can say that something did not run if it is not a service, or if its own
+// script says that it ran.
+func TestJobIsNotSkipped(t *testing.T) {
+	root, _ := systemd(t, daily("a", "Unit=a.target", "LastTriggerUSec="+ago(30*time.Minute))+"\n"+daily("b", "LastTriggerUSec="+ago(30*time.Minute)),
+		unit("a.target", "ActiveState=inactive", "SubState=dead", "Description=Many things")+"\n"+service("b", "ExecMainStartTimestamp="+ago(26*time.Hour), "ExecMainExitTimestamp="+ago(25*time.Hour)), "[]", nil)
+	if j := jobsOf(t, root)["a.target"]; !j.Skipped.IsZero() || j.Name != "Many things" {
+		t.Errorf("not a service: %+v", j)
+	}
+	if j := jobsOf(t, root)["b.service"]; j.Skipped.IsZero() {
+		t.Errorf("%+v", j)
+	}
+	at := func(d time.Duration) string { return time.Now().Add(-d).Format(time.RFC3339) }
+	put(t, root, "var/lib/knurlos-jobs/b.json", fmt.Sprintf(`{"start": %q, "end": %q, "ok": true, "unit": "b.service"}`, at(30*time.Minute), at(20*time.Minute)))
+	if j := jobsOf(t, root)["b.service"]; !j.Skipped.IsZero() {
+		t.Errorf("its script says that it ran: %+v", j)
+	}
+}
+
+// The first command of a job can fail before its main program starts. Then only the
+// state of the unit says it, and the old answer of the journal is not true any more.
+func TestJobFailsBeforeItsProgram(t *testing.T) {
+	root, dir := systemd(t, daily("a", "LastTriggerUSec="+ago(30*time.Hour)), service("a"), "[]", map[string]string{"a.service": message(starting, 30*time.Hour) + message(finished, 29*time.Hour)})
+	if j := jobsOf(t, root)["a.service"]; j.Result != "ok" {
+		t.Fatalf("%+v", j)
+	}
+	bad := []string{"ActiveState=failed", "SubState=failed", "Result=exit-code", "InactiveExitTimestamp=" + ago(2*time.Minute), "InactiveEnterTimestamp=" + ago(time.Minute)}
+	put(t, dir, "timers", daily("a", "LastTriggerUSec="+ago(2*time.Minute)))
+	put(t, dir, "services", service("a", bad...))
+	if j := jobsOf(t, root)["a.service"]; j.Result != "failed" || !near(j.Start, 2*time.Minute) || !near(j.End, time.Minute) || !j.Skipped.IsZero() {
+		t.Errorf("%+v", j)
+	}
+	// Its main program ran some days ago: these times are old.
+	put(t, dir, "services", service("a", append(bad, "ExecMainStartTimestamp="+ago(50*time.Hour), "ExecMainExitTimestamp="+ago(49*time.Hour))...))
+	if j := jobsOf(t, root)["a.service"]; j.Result != "failed" || !near(j.End, time.Minute) {
+		t.Errorf("%+v", j)
+	}
+}
+
+// Somebody starts the job by hand after a start of the server, or the next night
+// comes: the journal has a new answer.
+func TestJournalIsReadAgain(t *testing.T) {
+	root, dir := systemd(t, daily("a", "LastTriggerUSec="+ago(30*time.Hour)), service("a"), "[]", map[string]string{"a.service": message(starting, 30*time.Hour) + message(finished, 29*time.Hour)})
+	jobsOf(t, root)
+	put(t, dir, "timers", daily("a", "LastTriggerUSec="+ago(3*time.Hour)))
+	put(t, dir, "journal-a.service", message(starting, 3*time.Hour)+message(result, 2*time.Hour))
+	if j := jobsOf(t, root)["a.service"]; j.Result != "failed" || !near(j.End, 2*time.Hour) {
+		t.Errorf("%+v", j)
+	}
+}
+
+// A timer with a mistake in its file does not run, so it must not leave the list.
+func TestBrokenTimer(t *testing.T) {
+	root, _ := systemd(t, strings.Join([]string{
+		unit("bad.timer", "Unit=bad.service", "LoadState=bad-setting", "ActiveState=inactive", "UnitFileState=enabled"),
+		daily("good"),
+	}, "\n"), service("good"), "[]", nil)
+	jobs := jobsOf(t, root)
+	if j, ok := jobs["bad.timer"]; !ok || j.Result != "unreadable" || j.Name != "bad" || len(jobs) != 2 {
+		t.Errorf("%+v", jobs)
+	}
+	root, _ = systemd(t, unit("bad.timer", "LoadState=error"), "", "[]", nil)
+	if jobs = jobsOf(t, root); jobs["bad.timer"].Result != "unreadable" {
+		t.Errorf("the only one: %+v", jobs)
+	}
+}
+
+// One file can be the timer of many jobs: restic@.timer for restic@photos.timer.
+func TestTimersFromOneFile(t *testing.T) {
+	root, dir := systemd(t, daily("restic@photos"), service("restic@photos"), "[]", nil)
+	units := filepath.Join(root, "etc/systemd/system")
+	if err := os.Remove(filepath.Join(units, "restic@photos.timer")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, root, "etc/systemd/system/restic@.timer", "[Timer]\n")
+	wants := filepath.Join(units, "timers.target.wants")
+	if err := os.Mkdir(wants, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, to := range map[string]string{
+		"restic@photos.timer": "/etc/systemd/system/restic@.timer",
+		"mine.timer":          "/etc/systemd/system/mine.timer",
+		"e2scrub@x.timer":     "/usr/lib/systemd/system/e2scrub@.timer",
+	} {
+		if err := os.Symlink(to, filepath.Join(wants, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if j, ok := jobsOf(t, root)["restic@photos.service"]; !ok || j.Unit != "restic@photos.timer" || j.Result != "unknown" {
+		t.Errorf("%+v", j)
+	}
+	if asked := lines(t, filepath.Join(dir, "asked"))[0]; strings.Count(asked, ".timer") != 1 {
+		t.Errorf("asked %q", asked)
+	}
+}
+
 func TestJobFile(t *testing.T) {
 	at := func(d time.Duration) string { return time.Now().Add(-d).Format(time.RFC3339) }
 	ran := []string{"ExecMainStartTimestamp=" + ago(2*time.Hour), "ExecMainExitTimestamp=" + ago(time.Hour)}
@@ -292,9 +420,14 @@ func TestSmartdWithoutDisks(t *testing.T) {
 		{"not known yet", Part[map[string]Health]{Problem: Reading}, 1},
 	} {
 		f := Facts{Health: c.health, Services: Part[[]string]{Values: []string{"smbd", "smartmontools"}}}
+		kept := f.Services.Values
 		f.HideOurs()
 		if len(f.Services.Values) != c.want {
 			t.Errorf("%s: %q", c.name, f.Services.Values)
+		}
+		// The helper keeps these values for the next question.
+		if !slices.Equal(kept, []string{"smbd", "smartmontools"}) {
+			t.Errorf("%s: the values that we keep are now %q", c.name, kept)
 		}
 	}
 }

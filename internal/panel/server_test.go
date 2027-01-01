@@ -52,8 +52,8 @@ func goodFacts(now time.Time) look.Facts {
 	return look.Facts{
 		Now: now, Host: "nas",
 		Storages: part(now, []look.Storage{
-			{ID: "root", Path: "/", Used: 1, Free: 9, Want: 1, Have: 1, System: true, Fixed: true, Disks: []string{"card"}},
-			{ID: "data", Name: "data", Path: "/media/data", Used: 1, Free: 9, Spare: 1, Want: 2, Have: 2, Fixed: true, Disks: []string{"a", "b"}},
+			{ID: "root", Path: "/", Used: 1, Free: 9, Want: 1, Have: 1, Counted: true, System: true, Fixed: true, Disks: []string{"card"}},
+			{ID: "data", Name: "data", Path: "/media/data", Used: 1, Free: 9, Spare: 1, Want: 2, Have: 2, Counted: true, Fixed: true, Disks: []string{"a", "b"}},
 		}),
 		Disks: part(now, []look.Disk{
 			{ID: "b", Serial: "9PX4", Size: 12, Kind: "hdd"}, {ID: "a", Serial: "7KD2", Size: 12, Kind: "hdd"}, {ID: "card", Serial: "0x1", Kind: "card"},
@@ -150,7 +150,7 @@ func TestForget(t *testing.T) {
 	good := m.facts
 	m.pull("b")
 	m.facts.Storages.Values = good.Storages.Values[:1] // both are gone
-	if v := s.view(session); v.keys() != "disk.gone" {
+	if v := s.view(session); v.keys() != "disk.gone storage.gone" {
 		t.Fatalf("%q", v.keys())
 	}
 	m.facts.Disks.Problem = look.Timeout
@@ -188,6 +188,73 @@ func TestNewDisk(t *testing.T) {
 	data.Have, data.Spare, data.Work, data.Done = 2, 1, "", 0
 	if v := s.view(session); v.keys() != "" {
 		t.Errorf("after the copy: %q", v.keys())
+	}
+}
+
+// The panel reads what a disk says while it is awake, and remembers it.
+func TestDiskThatFailsAndSleeps(t *testing.T) {
+	s, m, session := withServer(t)
+	sleeps := map[string]look.Health{"a": {Asleep: true}, "b": {Asleep: true}}
+	m.facts.Health.Values = sleeps
+	if v := s.view(session); v.keys() != "asleep" || v.Findings[0].Values["what"] != "health:Disk 2,health:Disk 1" {
+		t.Errorf("they never said something: %+v", v.Findings)
+	}
+	m.facts.Health.Values = map[string]look.Health{"a": {Failing: true}, "b": {Temp: 36}}
+	if v := s.view(session); v.keys() != "disk.failing" {
+		t.Errorf("%+v", v.Findings)
+	}
+	m.facts.Health.Values = sleeps
+	v := s.view(session)
+	if v.keys() != "disk.failing" || v.Findings[0].About != "disk:a" || v.Findings[0].Values["form"] != "before" {
+		t.Errorf("it sleeps: %+v", v.Findings)
+	}
+	if h := v.Facts.Health.Values; !h["a"].Failing || !h["a"].Asleep || h["a"].Read.IsZero() || h["b"].Read.IsZero() {
+		t.Errorf("%+v", h)
+	}
+}
+
+// Linux lets nobody write to the disk of the system after a fault. This is when the
+// owner opens the panel.
+func TestPanelThatCannotSave(t *testing.T) {
+	s, m, session := withServer(t)
+	s.view(session)
+	db, err := sql.Open("sqlite", s.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, what := range []string{"INSERT ON known", "UPDATE ON known", "DELETE ON known", "INSERT ON place", "UPDATE ON session"} {
+		if _, err := db.Exec("CREATE TRIGGER '" + what + "' BEFORE " + what + " BEGIN SELECT RAISE(ABORT, 'the disk is broken'); END"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.pull("b")
+	m.facts.Storages.Values[0].ReadOnly = true
+	m.facts.Disks.Values = append(m.facts.Disks.Values, look.Disk{ID: "c", Serial: "3MT8"})
+	v := s.view(session)
+	if v.keys() != "disk.gone storage.readonly" {
+		t.Errorf("%q", v.keys())
+	}
+	if d := v.Facts.Disks.Values; d[len(d)-1].Name != "Disk 3" {
+		t.Errorf("%+v", d)
+	}
+	// The new disk takes the place of the old one: no red light for it.
+	data := &m.facts.Storages.Values[1]
+	data.Disks, data.Have, data.Spare = []string{"a", "c"}, 2, 1
+	if v := s.view(session); v.keys() != "storage.readonly" {
+		t.Errorf("replaced: %q", v.keys())
+	}
+}
+
+func TestNamesOfOtherDisks(t *testing.T) {
+	s, m, session := withServer(t)
+	m.facts.Disks.Values = append(m.facts.Disks.Values, look.Disk{ID: "sd", Kind: "sd", Outside: true}, look.Disk{ID: "EXAMPLE HDD12", Kind: "hdd", Early: true})
+	names := map[string]string{}
+	for _, d := range s.view(session).Facts.Disks.Values {
+		names[d.ID] = d.Name
+	}
+	if names["sd"] != "Memory card" || names["stick"] != "USB disk" || names["EXAMPLE HDD12"] != "New disk" {
+		t.Errorf("%v", names)
 	}
 }
 

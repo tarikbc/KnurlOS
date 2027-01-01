@@ -67,29 +67,20 @@ func (w *watch) view(ctx context.Context) (v serverView, err error) {
 	if err != nil {
 		return v, err
 	}
-	known, err := w.known(ctx, f)
+	known, err := w.store.Known(ctx)
 	if err != nil {
 		return v, err
 	}
+	// The disks and the storages that should be here, with the new ones.
+	known, err = w.store.Keep(ctx, judge.Seen(f, known), judge.Replaced(f, known))
+	if err != nil {
+		return v, err
+	}
+	judge.Recall(&f, known)
 	name(&f, known)
 	v.Now, f.Now = f.Now, time.Time{}
 	v.Findings, v.Facts = judge.Judge(f, known, v.Now), f
 	return v, nil
-}
-
-// known gives the disks and the storages that should be here, and keeps the new
-// ones.
-func (w *watch) known(ctx context.Context, f look.Facts) ([]judge.Known, error) {
-	known, err := w.store.Known(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range judge.Replaced(f, known) {
-		if err := w.store.Forget(ctx, id); err != nil && !errors.Is(err, people.ErrNotKnown) {
-			return nil, err
-		}
-	}
-	return w.store.Keep(ctx, judge.Seen(f, known))
 }
 
 // name gives each disk the name that the owner sees.
@@ -106,10 +97,17 @@ func name(f *look.Facts, known []judge.Known) {
 		names[k.ID] = known[i].Name
 	}
 	for i, d := range f.Disks.Values {
-		f.Disks.Values[i].Name = names[d.ID]
-		if names[d.ID] == "" {
-			f.Disks.Values[i].Name = words.T("disk.usb")
+		name := names[d.ID]
+		switch {
+		case name != "":
+		case d.Early:
+			name = words.T("disk.new")
+		case d.Kind == "sd":
+			name = words.T("disk.card")
+		default:
+			name = words.T("disk.usb")
 		}
+		f.Disks.Values[i].Name = name
 	}
 	for i, s := range f.Storages.Values {
 		if s.Name == "" {

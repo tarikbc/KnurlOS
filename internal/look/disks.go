@@ -101,6 +101,19 @@ func (s source) btrfsDevice(path string, id int) string {
 	return askBtrfsDevice(path, uint64(id))
 }
 
+// btrfsID gives the UUID of the Btrfs at a path.
+func (s source) btrfsID(path string) string {
+	if s != "/" {
+		for line := range strings.Lines(s.text("btrfs-ids")) {
+			if id, ok := strings.CutPrefix(line, path+" "); ok {
+				return strings.TrimSpace(id)
+			}
+		}
+		return ""
+	}
+	return askBtrfsID(path)
+}
+
 /* ---------- The devices, from the disk up ---------- */
 
 // block is one line of lsblk: a disk, a partition, or something made of them.
@@ -151,7 +164,7 @@ func (s *survey) readDisks(ctx context.Context) ([]Disk, error) {
 		}
 		disks = append(disks, Disk{
 			ID: cmp.Or(b.WWN, strings.TrimSpace(b.Model+" "+b.Serial), b.KName), Model: b.Model, Serial: b.Serial, Size: b.Size,
-			Kind: kind(b), Outside: b.Way == "usb", Locked: closed(b), Device: b.KName,
+			Kind: s.kind(b), Outside: b.Way == "usb" || s.kind(b) == "sd", Locked: closed(b), Early: s.early(b), Device: b.KName,
 		})
 	}
 	slices.SortStableFunc(disks, func(a, b Disk) int {
@@ -195,8 +208,23 @@ func (s *survey) real(b *block) bool {
 	return err == nil
 }
 
-func kind(b *block) string {
+// early says that udev did not read this disk yet, so its numbers are missing.
+func (s *survey) early(b *block) bool {
+	const notes = "run/udev/data"
+	if b.WWN != "" || b.Serial != "" {
+		return false
+	}
+	if _, err := os.Stat(s.path(notes)); err != nil {
+		return false // a server without udev
+	}
+	_, err := os.Stat(s.path(notes + "/b" + strings.TrimSpace(b.Number)))
+	return err != nil
+}
+
+func (s *survey) kind(b *block) string {
 	switch {
+	case strings.HasPrefix(b.KName, "mmcblk") && s.text("sys/block/"+b.KName+"/device/type") == "SD":
+		return "sd" // a card that a person can take out
 	case strings.HasPrefix(b.KName, "mmcblk"):
 		return "card"
 	case b.Way == "nvme" || strings.HasPrefix(b.KName, "nvme"):
@@ -235,11 +263,7 @@ func (s *survey) readStorages() ([]Storage, error) {
 	fstab := s.fstab()
 	storages := []Storage{}
 	for id, group := range groups {
-		one, err := s.storage(id, group, tops[id], fstab)
-		if err != nil {
-			return nil, err
-		}
-		storages = append(storages, one)
+		storages = append(storages, s.storage(id, group, tops[id], fstab))
 	}
 	slices.SortFunc(storages, func(a, b Storage) int {
 		if a.System != b.System {
@@ -296,28 +320,49 @@ func (s *survey) find(m mount) (id string, top *block) {
 			break
 		}
 	}
-	if top != nil && len(s.stack(top).disks) == 0 {
+	switch {
+	case s.onDisk(top):
+		return cmp.Or(top.UUID, m.path), top
+	case m.kind != "btrfs":
 		return "", nil
 	}
-	if top != nil && top.UUID != "" {
-		return top.UUID, top
+	// The mount names only one device of a Btrfs, and this can be the one that is gone.
+	if top != nil {
+		id = top.UUID
 	}
-	if m.kind == "btrfs" { // the device of the mount can be the one that is gone
-		for _, uuid := range s.folders("sys/fs/btrfs") {
-			i := slices.IndexFunc(s.blocks, func(b *block) bool { return b.UUID == uuid })
-			if _, err := os.Lstat(s.path("sys/fs/btrfs/" + uuid + "/devices/" + filepath.Base(m.device))); err == nil && i >= 0 {
-				return uuid, s.blocks[i]
+	if id = cmp.Or(id, s.btrfsWith(m.device), s.btrfsID(m.path)); id != "" {
+		for _, b := range s.blocks {
+			if b.UUID == id && s.onDisk(b) {
+				return id, b
 			}
 		}
-	}
-	if top != nil {
-		return m.path, top
 	}
 	return "", nil
 }
 
-// device finds "/dev/sda1" or "/dev/mapper/data".
+func (s *survey) onDisk(b *block) bool { return b != nil && len(s.stack(b).disks) > 0 }
+
+// btrfsWith gives the UUID of the Btrfs that uses a device, also if lsblk does
+// not show this device any more.
+func (s *survey) btrfsWith(device string) string {
+	name := filepath.Base(device)
+	for _, uuid := range s.folders("sys/fs/btrfs") {
+		dir := "sys/fs/btrfs/" + uuid + "/devices/"
+		members, _ := os.ReadDir(s.path(dir)) // each one is a link
+		for _, d := range members {
+			if d.Name() == name || s.text(dir+d.Name()+"/dm/name") == name {
+				return uuid
+			}
+		}
+	}
+	return ""
+}
+
+// device finds "/dev/sda1" or "/dev/mapper/data", also by a link to it.
 func (s *survey) device(path string) *block {
+	if to, err := os.Readlink(s.path(path)); err == nil && !strings.HasPrefix(path, "/dev/mapper/") {
+		path = "/dev/" + filepath.Base(to)
+	}
 	for _, b := range s.blocks {
 		if path == "/dev/"+b.KName || path == "/dev/mapper/"+b.Name {
 			return b
@@ -326,16 +371,18 @@ func (s *survey) device(path string) *block {
 	return nil
 }
 
-func (s *survey) storage(id string, group []mount, top *block, fstab map[string]string) (Storage, error) {
+func (s *survey) storage(id string, group []mount, top *block, fstab map[string]string) Storage {
 	slices.SortFunc(group, func(a, b mount) int {
 		return cmp.Or(cmp.Compare(len(a.path), len(b.path)), cmp.Compare(a.path, b.path))
 	})
 	m := group[0]
-	used, free, err := s.space(m.path)
-	if err != nil {
-		return Storage{}, fmt.Errorf("the space of %s: %w", m.kind, err)
+	one := Storage{ID: id, Name: top.Label, Path: m.path, Kind: m.kind, System: m.path == "/", Problem: Unreadable}
+	for _, g := range group { // a path can be closed for us, or below another mount
+		if used, free, err := s.space(g.path); err == nil {
+			one.Used, one.Free, one.Problem = used, free, ""
+			break
+		}
 	}
-	one := Storage{ID: id, Name: top.Label, Path: m.path, Kind: m.kind, Used: used, Free: free, System: m.path == "/"}
 	if one.Name == "" && !one.System {
 		one.Name = filepath.Base(m.path)
 	}
@@ -356,9 +403,10 @@ func (s *survey) storage(id string, group []mount, top *block, fstab map[string]
 	}
 	one.Spare, one.Layers, one.Disks = below.spare, below.layers, below.disks
 	one.Have, one.Want = len(below.works), len(below.works)+below.missing
+	one.Counted, one.Lost = !below.guessed, below.lost
 	one.Work, one.Done = below.work, below.done
 	slices.Sort(one.Disks)
-	return one, nil
+	return one
 }
 
 func option(list, name string) bool { return slices.Contains(strings.Split(list, ","), name) }
@@ -368,7 +416,7 @@ func (s *survey) fstab() map[string]string {
 	options := map[string]string{}
 	for line := range strings.Lines(s.text("etc/fstab")) {
 		if f := strings.Fields(line); len(f) >= 3 && !strings.HasPrefix(f[0], "#") {
-			options[unescape(f[1])] = strings.Join(f[3:min(4, len(f))], "")
+			options[filepath.Clean(unescape(f[1]))] = strings.Join(f[3:min(4, len(f))], "")
 		}
 	}
 	return options
@@ -382,12 +430,22 @@ type stack struct {
 	disks   []string // all disks, also one that is not complete yet
 	works   []string // the complete ones
 	missing int
+	guessed bool // a layer does not say how many disks it should have
+	lost    bool // more members are missing than can
 	layers  []string
 	work    string
 	done    float64
 }
 
 const unknown = -1
+
+// limit is how many members of a layer can stop. With more than sure and up to
+// most, it depends on which ones they are.
+type limit struct{ sure, most int }
+
+func exactly(n int) limit { return limit{n, n} }
+
+var nobodyKnows = exactly(unknown)
 
 func (s *survey) stack(b *block) stack {
 	if id, ok := s.ids[b.KName]; ok {
@@ -400,20 +458,24 @@ func (s *survey) stack(b *block) stack {
 	for _, x := range b.below {
 		members = append(members, s.stack(x))
 	}
+	can := nobodyKnows
 	switch b.Type {
 	case "part":
-		return combine(0, 1, members, nil)
+		return combine(exactly(0), 1, members, nil)
 	case "crypt":
-		return combine(0, 1, members, nil).with("LUKS")
+		return combine(exactly(0), 1, members, nil).with("LUKS")
 	case "lvm":
 		// A volume on other volumes keeps copies or snapshots by itself.
-		if slices.ContainsFunc(b.below, func(x *block) bool { return x.Type == "lvm" }) {
-			return combine(unknown, len(members), members, nil).with("LVM")
+		if !slices.ContainsFunc(b.below, func(x *block) bool { return x.Type == "lvm" }) {
+			can = exactly(0)
 		}
-		return combine(0, len(members), members, nil).with("LVM")
-	default:
-		return combine(unknown, len(members), members, nil)
 	}
+	top := combine(can, len(members), members, nil)
+	top.guessed = true
+	if b.Type == "lvm" {
+		return top.with("LVM")
+	}
+	return top
 }
 
 func (st stack) with(layer string) stack {
@@ -421,13 +483,17 @@ func (st stack) with(layer string) stack {
 	return st
 }
 
-// combine puts a layer on its members. own is how many of them can stop, want is
+// combine puts a layer on its members. can is how many of them can stop, want is
 // how many there should be. A member in half is there, but not complete.
-func combine(own, want int, members, half []stack) stack {
+func combine(can limit, want int, members, half []stack) stack {
 	var top stack
 	weakest, twice := -1, false
 	for _, m := range members {
 		if len(m.disks) == 0 {
+			continue
+		}
+		if m.lost { // it is there, but without all its files
+			half = append(half, m)
 			continue
 		}
 		want--
@@ -435,7 +501,7 @@ func combine(own, want int, members, half []stack) stack {
 			weakest = m.spare
 		}
 		if m.spare == unknown {
-			own = unknown
+			can = nobodyKnows
 		}
 		twice = twice || slices.ContainsFunc(m.disks, func(d string) bool { return slices.Contains(top.disks, d) })
 		top.works = union(top.works, m.works)
@@ -444,14 +510,15 @@ func combine(own, want int, members, half []stack) stack {
 	for _, m := range half {
 		top.take(m)
 	}
-	top.missing += max(want, 0)
+	gone := max(want, 0)
+	top.missing += gone
 	switch {
-	case own == unknown:
+	case can.most != unknown && gone > can.most:
+		top.lost = true
+	case can.sure == unknown, gone > can.sure:
 		top.spare = unknown
-	case weakest < 0, own > 0 && twice: // nothing is there, or two copies are on one disk
-		top.spare = 0
-	default:
-		top.spare = max(0, (own-max(want, 0)+1)*(weakest+1)-1)
+	case weakest >= 0 && (can.sure == 0 || !twice): // and not two copies on one disk
+		top.spare = (can.sure-gone+1)*(weakest+1) - 1
 	}
 	return top
 }
@@ -460,6 +527,7 @@ func (st *stack) take(m stack) {
 	st.disks = union(st.disks, m.disks)
 	st.layers = union(st.layers, m.layers)
 	st.missing += m.missing
+	st.guessed = st.guessed || m.guessed
 	if m.work != "" && (st.work == "" || m.work == "copy") {
 		st.work, st.done = m.work, m.done
 	}
@@ -477,10 +545,20 @@ func union(a, b []string) []string {
 func (s *survey) md(b *block, level string) stack {
 	dir := "sys/block/" + b.KName + "/md/"
 	want := s.number(dir + "raid_disks")
-	own := map[string]int{"raid1": want - 1, "raid0": 0, "linear": 0, "raid4": 1, "raid5": 1, "raid10": 1, "raid6": 2}
-	n, ok := own[level]
-	if !ok {
-		n = unknown
+	can := nobodyKnows
+	switch level {
+	case "raid0", "linear":
+		can = exactly(0)
+	case "raid1":
+		can = exactly(want - 1)
+	case "raid4", "raid5":
+		can = exactly(1)
+	case "raid6":
+		can = exactly(2)
+	case "raid10":
+		layout := s.number(dir + "layout") // near copies in the first byte, far copies in the second
+		copies := max(2, (layout&255)*(layout>>8&255))
+		can = limit{copies - 1, want - (want+copies-1)/copies}
 	}
 	var good, half []stack
 	for _, x := range b.below {
@@ -490,7 +568,7 @@ func (s *survey) md(b *block, level string) stack {
 			half = append(half, s.stack(x))
 		}
 	}
-	top := combine(n, want, good, half).with("md " + strings.Replace(level, "raid", "RAID ", 1))
+	top := combine(can, want, good, half).with("md " + strings.Replace(level, "raid", "RAID ", 1))
 	switch s.text(dir + "sync_action") {
 	case "recover", "resync":
 		top.work = "copy"
@@ -513,8 +591,15 @@ var btrfsOwn = map[string]int{"single": 0, "dup": 0, "raid0": 0, "raid1": 1, "ra
 // the files, and without the lists the files are lost too. So the smallest counts.
 func (s *survey) btrfs(uuid string, top *block) stack {
 	dir := "sys/fs/btrfs/" + uuid
-	own, word := unknown, ""
+	can, word := nobodyKnows, ""
+	lower := func(a, b int) int {
+		if a == unknown || b < a {
+			return b
+		}
+		return a
+	}
 	for i, group := range []string{"data", "mixed", "metadata", "system"} {
+		most := unknown // new files can have another profile than the old ones
 		for _, profile := range s.folders(dir + "/allocation/" + group) {
 			if s.text(dir+"/allocation/"+group+"/"+profile+"/total_bytes") == "0" {
 				continue
@@ -522,14 +607,15 @@ func (s *survey) btrfs(uuid string, top *block) stack {
 			n, ok := btrfsOwn[profile]
 			if !ok {
 				good, half := s.members(uuid, top)
-				return combine(unknown, len(good), good, half).with("Btrfs " + profile)
+				return combine(nobodyKnows, len(good), good, half).with("Btrfs " + profile)
 			}
 			if i < 2 && (word == "" || n < btrfsOwn[word]) {
 				word = profile
 			}
-			if own == unknown || n < own {
-				own = n
-			}
+			can.sure, most = lower(can.sure, n), max(most, n)
+		}
+		if most != unknown {
+			can.most = lower(can.most, most)
 		}
 	}
 	if word == "single" || word == "dup" {
@@ -542,7 +628,7 @@ func (s *survey) btrfs(uuid string, top *block) stack {
 		}
 	}
 	good, half := s.members(uuid, top)
-	return combine(own, max(want, 1), good, half).with(strings.TrimSpace("Btrfs " + word))
+	return combine(can, max(want, 1), good, half).with(strings.TrimSpace("Btrfs " + word))
 }
 
 // members gives the devices that Btrfs uses, and the ones with this UUID that it

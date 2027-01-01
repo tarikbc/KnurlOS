@@ -134,6 +134,29 @@ func TestWrongClock(t *testing.T) {
 	d.see("6 hours ago", "42 minutes", "tomorrow, 03:30", "1.8 GB", "Each day")
 }
 
+// The clock of this device goes back while the page is open. What we got before it
+// is not new.
+func TestClockGoesBack(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	d := s.home()
+	d.see(allGood)
+	s.stopPanel()
+	d.js(`{ const real = Date.now; Date.now = () => real() - 3600e3 }`)
+	d.wait("the old answer does not look new", "!document.body.innerText.includes('"+allGood+"')")
+	d.seeWithin(30*time.Second, "The panel does not answer")
+	s.startPanel()
+	d.seeWithin(12*time.Second, allGood)
+	before := s.looks.Load()
+	d.js(hide)
+	d.js(`{ const real = Date.now; Date.now = () => real() - 3600e3 }`)
+	d.js(show)
+	d.wait("it asks again", "document.body.innerText.includes('Checked now')")
+	if s.looks.Load() == before {
+		t.Error("it trusts an answer from the future")
+	}
+}
+
 // The first look is not ready. That is not a fault, and it is not "good".
 func TestFirstLook(t *testing.T) {
 	t.Parallel()
@@ -516,12 +539,18 @@ func TestDisks(t *testing.T) {
 	d.notSee("Health")
 }
 
-// A sleeping disk is not read. Nobody knows if it is healthy.
+// A sleeping disk is not read. Until it was read one time, nobody knows if it is
+// healthy, so nothing is green.
 func TestDisksThatSleep(t *testing.T) {
 	t.Parallel()
-	d := newSite(t).with(aServer(asleep)).home()
-	d.see(allGood, "Sleeps")
+	s := newSite(t).with(aServer(asleep))
+	d := s.home()
+	d.see("No fault so far", "The panel did not read the health of Disk 1 and the health of Disk 2 yet.", "Sleeps")
+	d.notSee(allGood)
 	d.notSee("°C")
+	if got := ask[string](d, "[...document.querySelectorAll('.head .led, .bay .led')].map(l => l.className).join()"); strings.Contains(got, "ok") {
+		t.Errorf("a green light: %q", got)
+	}
 	d.tap("Server")
 	d.see("Both disks hold the same files.")
 	d.notSee("Healthy")
@@ -529,7 +558,93 @@ func TestDisksThatSleep(t *testing.T) {
 	d.see("Two copies", "Sleeps")
 	d.notSee("healthy")
 	d.click(`.bay`)
-	d.see("Not read now", "The panel does not wake it only to look.")
+	d.see("Not read yet", "The panel does not wake it only to look.")
+	d.do(chromedp.NavigateBack())
+
+	// They wake up, and then they sleep again.
+	s.with(aServer())
+	d.seeWithin(14*time.Second, "36 °C", "All disks are healthy.")
+	s.with(aServer(asleep))
+	d.seeWithin(14*time.Second, "Sleeps")
+	d.click(`.bay`)
+	d.see("Healthy", "Last read: today", "The panel does not wake it only to look.")
+	d.notSee("Not read yet")
+	d.do(chromedp.NavigateBack())
+	d.tap("Home")
+	d.see(allGood)
+}
+
+// A disk said that it will fail. It sleeps now, and it will still fail.
+func TestDiskThatFailsAndSleeps(t *testing.T) {
+	t.Parallel()
+	s := newSite(t).with(aServer(diskFails))
+	d := s.home()
+	d.see("Disk 2 says that it will fail")
+	s.with(aServer(asleep))
+	d.do(chromedp.Reload())
+	d.see("Disk 2 says that it will fail", "Last read: today.", "Sleeps")
+	d.notSee(allGood)
+	d.tap("See the disk")
+	d.see("It will fail", "The disk sleeps")
+}
+
+// Some files had all their copies on disks that have a fault.
+func TestLostFiles(t *testing.T) {
+	t.Parallel()
+	s := newSite(t).with(aServer(fourDisks))
+	d := s.home()
+	d.see(allGood)
+	s.with(aServer(lost))
+	d.do(chromedp.Reload())
+	d.see("Disk 4 is not here", "Some files cannot be read without it. Its label says 9PX4.", "One disk stopped", "Some files cannot be read any more.")
+	d.notSee("Your files are safe")
+	d.tap("Server")
+	d.open("Disks")
+	d.see("One disk stopped")
+	d.notSee("If one disk stops, files are lost.") // some are lost already
+	d.notSee("One copy")                           // not of these
+}
+
+// One disk can have two storages, for example the system and the films.
+func TestDiskWithTwoStorages(t *testing.T) {
+	t.Parallel()
+	two := func(f *look.Facts) {
+		f.Storages.Values = append(f.Storages.Values, look.Storage{ID: "films", Name: "films", Kind: "ext4", Layers: []string{"ext4"}, Used: 300 * gb, Free: 700 * gb, Want: 1, Have: 1, Counted: true, Fixed: true, Disks: []string{hdd(2).ID}})
+	}
+	s := newSite(t).with(aServer(two))
+	d := disksOf(t, s)
+	d.see("films", "Both disks hold the same files.")
+	s.with(aServer(without(2)))
+	d.do(chromedp.Reload())
+	d.see("Disk 2 is not here", "Last seen: today. Its label says 9PX4.")
+	d.notSee("Your files are safe")
+	d.notSee("Both disks hold the same files.")
+	d.wait("the disk is beside the other one", "[...document.querySelectorAll('.columns .bay')].map(b => b.dataset.key).join() == 'wd7KD2,wd9PX4'")
+}
+
+// No number is better than a wrong one.
+func TestStorageThatNobodyCanMeasure(t *testing.T) {
+	t.Parallel()
+	d := newSite(t).with(aServer(cannotMeasure)).home()
+	d.see("The panel cannot see everything", "It cannot read the space on data.")
+	d.notSee("0 GB")
+	d.notSee("0 MB")
+	d.tap("Server")
+	d.open("Disks")
+	d.see("The panel cannot see everything", "Nobody can see how much is used.", "Both disks hold the same files.")
+	d.notSee("0 GB")
+	d.notSee("0 MB")
+}
+
+func TestSystemOnAMemoryCard(t *testing.T) {
+	t.Parallel()
+	d := newSite(t).with(aServer(memoryCard)).home()
+	d.see(allGood, "System disk", "6.2 GB used, 48 GB free")
+	d.tap("Server")
+	d.open("Disks")
+	d.click(`.bay`)
+	d.see("Memory card, 62 GB", "SD64G")
+	d.notSee("Health")
 }
 
 func TestKindsOfStorage(t *testing.T) {
@@ -767,6 +882,18 @@ func TestJobs(t *testing.T) {
 	d.open("Copy to the other house")
 	d.see("Files 1", "movies.json")
 	d.notSee("Last lines") // it is not a service of this server
+}
+
+// Debian starts no job if something that it needs is not there.
+func TestJobThatWasSkipped(t *testing.T) {
+	t.Parallel()
+	d := newSite(t).with(aServer(jobSkipped)).home()
+	d.see("Cloud backup did not run", "Its timer started it 2 hours ago, but Debian skipped it.", "Did not run")
+	d.tap("See its last lines")
+	d.see("Last time", "6 hours ago")
+	if got := ask[string](d, "document.querySelector('[data-key=last] .value').innerText"); got != "Did not run" {
+		t.Errorf("the last time it %q", got)
+	}
 }
 
 // A job that did not run yet did not work yet.

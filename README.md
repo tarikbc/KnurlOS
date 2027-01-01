@@ -91,7 +91,7 @@ This is version 1, as I have designed it.
 
 ## Light by design
 
-The rule: nothing works when nobody asks. These limits will be tests, so a change that breaks one does not go in.
+The rule: nothing works when nobody asks. These limits are tests, so a change that breaks one does not go in.
 
 | When nothing happens | Limit |
 |---|---|
@@ -100,26 +100,38 @@ The rule: nothing works when nobody asks. These limits will be tests, so a chang
 | Disks | KnurlOS never wakes them |
 | Home, in your network | open in less than a second |
 
+While somebody has the panel open, the limits are 100 MB and 3%.
+
 Only two small programs always run. The one that needs root starts when it is needed, has a fixed list of actions, and ends. There is no database server and no search service: on the Intel N150 in my server, looking through 500,000 file names takes 15 ms.
 
 ## What it will run on
 
-Debian 13 on a 64-bit PC with 2 GB of memory or more, and a disk for your files. It does not matter who made the computer: every server gets the same panel, with one gauge for each disk.
+Debian 13 on a 64-bit PC with 2 GB of memory or more, and a disk for your files. It does not matter who made the computer: every server gets the same panel, with one gauge for each disk. It shows the apps in Docker and the timers of systemd, not Podman or cron.
 
 ## Where it is now
 
 The design is done, and I am writing the code now, in this order. Each part ends with something that a person can use.
 
-| | Part | Done when |
-|---|---|---|
-| 0 | **Base** | It installs on a clean Debian and shows the sign-in |
-| 1 | **See** | The panel shows a real server for a week and is never wrong |
-| 2 | **Unlock** | After a power cut, I open the disks from my phone, away from home |
-| 3 | **Disks and setup** | Every test with a pulled disk, a power cut and a full disk passes |
-| 4 | **Files** | My family uses only the panel for a week |
-| 5 | **Apps, machines and network** | Ten apps update and go back without SSH |
-| 6 | **Backup and Hermes** | A full folder comes back from the cloud |
-| 7 | **For everybody** | A stranger installs it without a question |
+These screens are not drawings any more. This is the panel itself, with the data of an example server:
+
+<div align="center">
+
+<table>
+<tr><td align="center"><img src="res/readme/now-home.webp" width="190" alt="Home on a phone: Everything is working, checked now. Two gauges show the disks, with their temperature. Below them are the apps"><br><sub>Home, with the time of the last look</sub></td><td align="center"><img src="res/readme/now-disk.webp" width="190" alt="Disk 2 is not here: your files are safe on the other disks. Its label says 9PX4"><br><sub>Which disk it is, by its label</sub></td><td align="center"><img src="res/readme/now-app.webp" width="190" alt="An app that does not start: it tried 14 times. Its last lines say that the database is not there"><br><sub>Why an app does not start</sub></td><td align="center"><img src="res/readme/now-jobs.webp" width="190" alt="Jobs: the cloud backup did not work, a timer does not run, a copy is late, and the others worked"><br><sub>The jobs that you made, also a late one</sub></td></tr>
+</table>
+
+</div>
+
+| | Part | Done when | |
+|---|---|---|---|
+| 0 | **Base** | It installs on a clean Debian and shows the sign-in | Done |
+| 1 | **See** | The panel shows a real server for a week and is never wrong | I am here |
+| 2 | **Unlock** | After a power cut, I open the disks from my phone, away from home | |
+| 3 | **Disks and setup** | Every test with a pulled disk, a power cut and a full disk passes | |
+| 4 | **Files** | My family uses only the panel for a week | |
+| 5 | **Apps, machines and network** | Ten apps update and go back without SSH | |
+| 6 | **Backup and Hermes** | A full folder comes back from the cloud | |
+| 7 | **For everybody** | A stranger installs it without a question | |
 
 What helps me most now is [an issue](https://github.com/tarikbc/KnurlOS/issues): what you want from a home server, what annoys you in the one you have, or what is not clear in the mockup. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest, and [`mockup/`](mockup/) has the source of the screens.
 

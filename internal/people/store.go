@@ -4,10 +4,12 @@ package people
 import (
 	"context"
 	"database/sql"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite" // the database driver
@@ -20,6 +22,7 @@ type Store struct {
 
 	db   *sql.DB
 	work chan struct{} // one place for each password that may be calculated now
+	full atomic.Bool   // the last write did not work
 }
 
 // steps change the tables. A new version adds a step at the end and never
@@ -63,6 +66,21 @@ CREATE TABLE known ( -- disks and storages that must not go without a word
 	last    INTEGER NOT NULL,
 	PRIMARY KEY (kind, id)
 ) STRICT;
+`, `
+CREATE TABLE place ( -- a storage on a disk, as it was when the disk was here
+	disk    TEXT NOT NULL,
+	storage TEXT NOT NULL,
+	spare   INTEGER NOT NULL, -- disks that could stop
+	disks   INTEGER NOT NULL, -- disks that it had
+	PRIMARY KEY (disk, storage)
+) STRICT;
+INSERT INTO place SELECT id, storage, spare, (SELECT count(*) FROM known AS other WHERE other.kind = 'disk' AND other.storage = known.storage)
+	FROM known WHERE kind = 'disk' AND storage != '';
+ALTER TABLE known DROP COLUMN storage;
+ALTER TABLE known DROP COLUMN spare;
+ALTER TABLE known ADD COLUMN failing INTEGER NOT NULL DEFAULT 0; -- what the disk said the last time
+ALTER TABLE known ADD COLUMN bad     INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE known ADD COLUMN read    INTEGER NOT NULL DEFAULT 0; -- when it said this, 0 for never
 `}
 
 // Open opens the file, and makes it if it does not exist.
@@ -124,6 +142,17 @@ func (s *Store) change(ctx context.Context, f func(*sql.Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// saved is for a write that must not stop the answer: the owner needs the panel
+// most when the disk of the system has a fault. It makes one line in the log.
+func (s *Store) saved(ctx context.Context, err error) {
+	switch {
+	case err == nil:
+		s.full.Store(false)
+	case ctx.Err() == nil && !s.full.Swap(true):
+		slog.Error("the panel cannot save", "error", err)
+	}
 }
 
 // Close saves everything and closes the file.

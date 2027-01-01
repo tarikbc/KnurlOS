@@ -217,7 +217,7 @@ func TestWords(t *testing.T) {
 	look("../cmd", ".go", regexp.MustCompile(`words\.T\("([^"]+)"`))
 	look("../internal", ".go", regexp.MustCompile(`words\.T\("([^"]+)"`))
 	// A finding of the judge names its texts by its key.
-	finding := regexp.MustCompile(`^(` + strings.ReplaceAll(strings.Join(judge.Keys, "|"), ".", `\.`) + `)\.(title|text|all|do|short|safe|more|unknown|rest|free)(\.one)?$|^what\.`)
+	finding := regexp.MustCompile(`^(` + strings.ReplaceAll(strings.Join(judge.Keys, "|"), ".", `\.`) + `)\.(title|text|all|do|short|safe|lost|before|other|more|unknown|rest|free)(\.one)?$|^what\.`)
 	for key := range all {
 		if !used[key] && !finding.MatchString(key) {
 			t.Errorf("nobody uses %q", key)
