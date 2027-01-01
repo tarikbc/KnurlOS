@@ -163,7 +163,14 @@ func mount(ctx context.Context, p Plan, ro bool) string {
 	if ro {
 		opts += ",ro,degraded,nologreplay"
 	}
-	if err := exec.CommandContext(ctx, "systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options="+opts, first, MountPoint).Run(); err != nil {
+	command := exec.CommandContext(ctx, "systemd-mount", "--no-ask-password", "--collect", "--type=btrfs", "--options="+opts, first, MountPoint)
+	if ro {
+		// A Btrfs device with a missing peer never satisfies the normal
+		// systemd .device prerequisite. Only the explicit recovery action can
+		// ask a transient system service for a read-only mount instead.
+		command = exec.CommandContext(ctx, "systemd-run", "--quiet", "--collect", "--wait", "--unit=knurlos-recovery", "--property=RuntimeMaxSec=45s", "/usr/bin/mount", "-t", "btrfs", "-o", opts, first, MountPoint)
+	}
+	if err := command.Run(); err != nil {
 		return "mount_failed"
 	}
 	current, err := Discover(ctx, "/")

@@ -190,7 +190,7 @@ func inspect(root string, cfg Config, boot look.Boot, volumes []look.Volume, sto
 		}
 		p.Mounted = true
 		p.ReadOnly = s.ReadOnly
-		p.mirror = s.Spare >= 1 && s.Counted && s.Want == len(cfg.Members) && s.Have == s.Want && s.Work == "" && !s.Lost
+		p.mirror = slices.ContainsFunc(s.Layers, func(layer string) bool { return layer == "Btrfs raid1" || layer == "Btrfs raid1c3" }) && s.Spare >= 1 && s.Counted && s.Want == len(cfg.Members) && s.Have == s.Want && s.Work == "" && !s.Lost
 	}
 	switch {
 	case p.Mounted && p.Missing == 0 && open == len(p.Members) && !p.ReadOnly:

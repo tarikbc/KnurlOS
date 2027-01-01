@@ -57,8 +57,8 @@ type watch struct {
 // serverView is the answer of GET /api/server. The page takes each time from Now,
 // so its own clock can be wrong.
 type serverView struct {
-	Unlock   *unlock.Plan    `json:"unlock,omitempty"`
 	Now      time.Time       `json:"now"`
+	Unlock   *unlock.Plan    `json:"unlock,omitempty"`
 	Findings []judge.Finding `json:"findings"`
 	Facts    look.Facts      `json:"facts"`
 	Address  *address.Status `json:"address"` // null if the gate does not answer

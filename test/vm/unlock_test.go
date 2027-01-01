@@ -33,7 +33,8 @@ type view struct {
 }
 
 // Only the disposable guest provisions disks. No production code does so.
-func unlockLab(t *testing.T, n int) *lab {
+func unlockLab(t *testing.T, n int) *lab { return provision(t, n, false) }
+func provision(t *testing.T, n int, different bool) *lab {
 	var ds []disk
 	for i := 1; i <= n; i++ {
 		ds = append(ds, disk{"sata", 512 << 20, fmt.Sprintf("LOCK%d", i)})
@@ -47,6 +48,7 @@ func unlockLab(t *testing.T, n int) *lab {
  for i in $(seq 1 %d); do
   d=/dev/disk/by-id/ata-QEMU_HARDDISK_LOCK$i
   test -b "$d"
+  if [ "$i" = 2 ] && [ %t = true ]; then key="another $key"; fi
   printf %%s "$key" | cryptsetup luksFormat --type luks2 -q --pbkdf=pbkdf2 --pbkdf-force-iterations=1000 "$d" -
   printf %%s "$key" | cryptsetup open --key-file=- "$d" knurl-$i
   uuid=$(cryptsetup luksUUID "$d")
@@ -65,7 +67,7 @@ func unlockLab(t *testing.T, n int) *lab {
  fs=$(blkid -s UUID -o value /dev/mapper/knurl-1)
  echo "{\"filesystem\":\"$fs\",\"members\":[$members],\"recovery\":\"text\"}" >/etc/knurlos/disks.json
  for i in $(seq 1 %d);do cryptsetup close knurl-$i;done
- udevadm settle;sync'`, n, n, n))
+ udevadm settle;sync'`, n, different, n, n))
 	cmd.Stdin = strings.NewReader(diskKey + "\n" + recovery + "\n")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -188,5 +190,45 @@ func TestUnlockPowerCut(t *testing.T) {
 	}
 	l.phone.want("POST", "/api/unlock", map[string]string{"secret": diskKey, "kind": "passphrase", "revision": p.Revision}, 409, "stale")
 	l.request(next, diskKey, "passphrase")
+	l.verify()
+}
+
+// Hold a specific guest-side boundary. The marker and service drop-in are in tmpfs
+// so the next boot uses unmodified Debian tools.
+func TestUnlockMountCuts(t *testing.T) {
+	l := unlockLab(t, 2)
+	for _, boundary := range []string{"systemd-mount", "systemctl"} {
+		l.must(fmt.Sprintf(`sudo sh -ec '
+  mkdir -p /opt/test-bin /run/systemd/system/knurlos-open.service.d
+  printf "[Service]\nBindReadOnlyPaths=/opt/test-bin/%[1]s:/usr/bin/%[1]s\n" >/run/systemd/system/knurlos-open.service.d/test.conf
+  printf "#!/bin/sh\\ntouch /run/at-boundary\\nexec sleep 60\\n" >/opt/test-bin/%[1]s
+  chmod +x /opt/test-bin/%[1]s
+  systemctl daemon-reload; systemctl show knurlos-open.service -p BindReadOnlyPaths | grep -q test-bin'`, boundary))
+		l.request(l.waitOpen("closed"), diskKey, "passphrase")
+		l.must("for i in $(seq 1 200); do test -e /run/at-boundary && exit 0; sleep .05; done; exit 1")
+		if l.dataTargetActive() || l.mountVerified() != (boundary == "systemctl") {
+			t.Fatal("wrong ordering", boundary)
+		}
+		l.PowerCut()
+		l.Start()
+		l.waitOpen("closed")
+		if l.mountVerified() || l.dataTargetActive() {
+			t.Fatal("unexpected data after boot")
+		}
+	}
+	l.request(l.waitOpen("closed"), diskKey, "passphrase")
+	l.verify()
+}
+
+func TestUnlockSecondMemberRefuses(t *testing.T) {
+	l := provision(t, 2, true)
+	p := l.waitOpen("closed")
+	l.request(p, diskKey, "passphrase")
+	p = l.waitOpen("wrong_secret")
+	if p.Operation.Member != 2 || l.dataTargetActive() || l.mountVerified() {
+		t.Fatal("wrong member", p)
+	}
+	l.must("test ! -b /dev/mapper/knurl-1 && test ! -b /dev/mapper/knurl-2")
+	l.request(p, recovery, "recovery")
 	l.verify()
 }
