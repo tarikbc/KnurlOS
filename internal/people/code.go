@@ -64,8 +64,12 @@ func plainCode(code string) string {
 // takes one try before it compares, so many requests at the same time do not
 // get more tries. A correct code gets its try back.
 func (s *Store) testCode(ctx context.Context, code string) (hash string, err error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	var left int
-	err = s.db.QueryRowContext(ctx, `UPDATE code SET tries = tries - 1
+	// If the visitor hangs up during this line, we must still know that the try is gone.
+	err = s.db.QueryRowContext(context.WithoutCancel(ctx), `UPDATE code SET tries = tries - 1
 		WHERE id = 1 AND tries > 0 AND (ends IS NULL OR ends > ?) RETURNING hash, tries`, s.Now().Unix()).Scan(&hash, &left)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrCodeDead
