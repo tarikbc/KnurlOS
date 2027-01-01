@@ -146,13 +146,29 @@ To remove a passkey, open **Server → You** and select the device. Existing ses
 </table>
 </div>
 
+### After a restart
+
+I can open an existing set of registered LUKS2 disks from my phone. The system disk, KnurlOS and my private network start first. The panel shows which disks it found and what must wait. My disk passphrase stays separate from the account password.
+
+I check the mount before I start the services that need it. If a member of a known mirror is absent, I ask before opening the remaining copy for reading. I keep the data services off during recovery.
+
+<div align="center">
+<table>
+<tr><td align="center"><img src="res/readme/open-locked.webp" width="190" alt="Two registered disks wait for their disk passphrase"><br><sub>After a restart</sub></td><td align="center"><img src="res/readme/open-missing.webp" width="190" alt="The second disk is missing. Its label and options for recovery appear."><br><sub>A missing disk</sub></td><td align="center"><img src="res/readme/open-opening.webp" width="190" alt="The first disk is open. The second is opening. Services wait."><br><sub>Progress from the server</sub></td><td align="center"><img src="res/readme/open-alerts.webp" width="190" alt="Settings for phone alerts, email and the outside signal"><br><sub>Where to send a warning</sub></td></tr>
+</table>
+</div>
+
+**Server → Alerts** lets me confirm test delivery on a phone or by email. I can also send an empty signal to an independent service each minute. The outside service can warn me if five minutes pass without a signal.
+
+My [setup and recovery guide](OPEN.md) explains how I register existing disks, connect service units, and test alerts. This step does not create or convert a disk layout.
+
 ### Progress
 
 | | Part | Done when | |
 |---|---|---|---|
 | 0 | **Base** | It installs on a clean Debian and shows the sign-in | Done |
-| 1 | **See** | The panel shows a real server for a week and is never wrong | I am here |
-| 2 | **Unlock** | After a power cut, I open the disks from my phone, away from home | |
+| 1 | **See** | The panel shows a real server for a week and is never wrong | Week on a real server pending |
+| 2 | **Unlock** | After a power cut, I open the disks from my phone, away from home | I am here |
 | 3 | **Disks and setup** | Every test with a pulled disk, a power cut and a full disk passes | |
 | 4 | **Files** | My family uses only the panel for a week | |
 | 5 | **Apps, machines and network** | Ten apps update and go back without SSH | |
