@@ -209,6 +209,11 @@ export function start(panel, slot, state) {
     if (answer.ok && answer.data.id == jobID) job(answer.data)
     else show(t('store.noResult'), t('store.uncertainJob'), null, key(t('unlock.check'), progress), null, 'warn')
   }
+  async function recheckJob() {
+    if (!jobID || !here() || busy) return
+    const answer = await request('recheck', {id: jobID})
+    if (answer && answer.data.id === jobID) job(answer.data)
+  }
   function job(r) {
     const update = last?.id == r.id && last.phase == r.phase && last.problem == r.problem
     last = r
@@ -226,7 +231,7 @@ export function start(panel, slot, state) {
       !done && ['passphrase', 'recovery'].includes(r.action) && notice(t('store.bothPapers')),
       !done && ['convert', 'replace', 'add', 'rebuild'].includes(r.action) && notice(t('store.incomplete')),
       done && ['create', 'recovery'].includes(r.action) && notice(t('store.both')),
-      blocked(r) ? key(t('unlock.check'), progress) : key(t('store.done'), scan),
+      blocked(r) ? key(t('unlock.check'), move ? progress : recheckJob) : key(t('store.done'), scan),
       link(t('store.return'), leave),
     ], null, done ? 'ok' : move ? 'warn wait' : 'warn')
     clearTimeout(timer)

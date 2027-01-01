@@ -1,0 +1,41 @@
+[Unit]
+Description=KnurlOS disk care
+ConditionPathExists=/etc/knurlos/disks.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/knurlos care
+Slice=knurlos.slice
+Nice=15
+IOSchedulingClass=idle
+IOWeight=10
+CPUWeight=10
+TimeoutStartSec=7d
+TimeoutStopSec=15
+LimitCORE=0
+MemoryMax=640M
+MemorySwapMax=0
+RuntimeDirectory=knurlos-storage
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+StateDirectory=knurlos-storage
+StateDirectoryMode=0700
+UMask=0077
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_IPC_LOCK CAP_SYS_RAWIO
+DevicePolicy=closed
+DeviceAllow=block-* r
+DeviceAllow=/dev/mapper/control rw
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run /srv -/var/lib/btrfs
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes

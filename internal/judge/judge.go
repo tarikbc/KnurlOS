@@ -314,6 +314,15 @@ func (c *court) storages() {
 				c.add("storage.full", light, about, []string{s.ID}, "storage", s.Name, "free", number(s.Free))
 			}
 		}
+		// Report unrepaired damage once for the whole set, including when
+		// the kernel supplied no per-disk counters. Never infer a repair.
+		switch s.Care {
+		case "damage":
+			c.add("storage.faults", bad, about, []string{s.ID}, "disk", s.Name, "n", "1", "form", "lost")
+			continue
+		case "repaired":
+			continue
+		}
 		for _, d := range slices.Sorted(maps.Keys(s.Faults)) {
 			about, name := about, s.Name
 			if c.names[d] != "" {

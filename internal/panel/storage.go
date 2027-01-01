@@ -44,7 +44,7 @@ func (b *approvals) forget(id string) {
 }
 func (a *api) storageRoutes(m *http.ServeMux) {
 	a.storagePlans.list = map[string]*approval{}
-	for _, post := range []string{"preview", "plan", "passkey", "paper", "paper/check", "authorize", "confirm", "cancel", "reveal", "testpaper"} {
+	for _, post := range []string{"preview", "plan", "passkey", "paper", "paper/check", "authorize", "recheck", "confirm", "cancel", "reveal", "testpaper"} {
 		m.HandleFunc("POST /api/storage/"+post, a.owner(a.storageCall))
 	}
 	m.HandleFunc("GET /api/storage", a.owner(a.storageCall))
@@ -141,6 +141,12 @@ func (a *api) storageCall(w http.ResponseWriter, r *http.Request) {
 	op := strings.TrimPrefix(r.URL.Path, "/api/storage/")
 	now := a.store.Now()
 	switch op {
+	case "recheck":
+		v, ok := invoke(storage.Request{Op: "recheck", ID: in.ID})
+		if ok {
+			send(w, 200, v.Job)
+		}
+		return
 	case "preview":
 		in.Intent.Action = "preview"
 		v, ok := invoke(storage.Request{Op: "preview", Intent: in.Intent, Secret: []byte(in.Secret)})

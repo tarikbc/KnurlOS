@@ -116,7 +116,9 @@ func Recheck(previous []Incident, replay map[string]Change, s Snapshot, now time
 			if v.Counted && v.Have >= v.Want && !v.Lost {
 				seen("mirror", about)
 			}
-			if v.Faults != nil {
+			// A check in progress cannot distinguish a repair from an
+			// uncorrectable error. The final report or new counters can.
+			if v.Care != "running" && (v.Faults != nil || v.Care == "damage" || v.Care == "verified" || v.Care == "repaired") {
 				seen("filesystem", about)
 				for _, id := range v.Disks {
 					seen("filesystem", "disk:"+id)

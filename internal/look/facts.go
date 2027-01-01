@@ -58,9 +58,10 @@ type Storage struct {
 	ReadOnly bool              `json:"readOnly"` // and /etc/fstab does not ask for it
 	Fixed    bool              `json:"fixed"`    // /etc/fstab names it, so it should be here
 	System   bool              `json:"system"`
-	Work     string            `json:"work"`   // "", "copy" or "check"
-	Done     float64           `json:"done"`   // 0 to 1
-	Faults   map[string]uint64 `json:"faults"` // counted by Btrfs, by the ID of the disk. "": more than one disk
+	Work     string            `json:"work"`           // "", "copy" or "check"
+	Done     float64           `json:"done"`           // 0 to 1
+	Care     string            `json:"care,omitempty"` // scrub evidence for this filesystem and its current counters
+	Faults   map[string]uint64 `json:"faults"`         // counted by Btrfs, by the ID of the disk. "": more than one disk
 	Disks    []string          `json:"disks"`
 	Problem  string            `json:"problem"` // "unreadable": nobody knows how much is used
 }

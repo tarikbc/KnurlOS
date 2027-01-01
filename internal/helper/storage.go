@@ -62,7 +62,7 @@ func storageRoute(w http.ResponseWriter, r *http.Request, fn func(context.Contex
 		return
 	}
 	switch in.Op {
-	case "scan", "preview", "plan", "confirm", "job", "reveal", "testpaper":
+	case "recheck", "scan", "preview", "plan", "confirm", "job", "reveal", "testpaper":
 	default:
 		w.WriteHeader(400)
 		return

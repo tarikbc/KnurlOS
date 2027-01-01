@@ -10,5 +10,5 @@ if [ -d /run/systemd/system ] && [ -e /run/knurlos-open/lock ]; then
 fi
 
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
-	deb-systemd-invoke stop knurlos-gate.service knurlos-panel.service knurlos-helper.socket knurlos-helper.service knurlos-storage.socket knurlos-open.socket knurlos-open.service knurlos-storage.service >/dev/null || true
+	deb-systemd-invoke stop knurlos-gate.service knurlos-panel.service knurlos-helper.socket knurlos-helper.service knurlos-care.timer knurlos-care.service knurlos-storage.socket knurlos-open.socket knurlos-open.service knurlos-storage.service >/dev/null || true
 fi
