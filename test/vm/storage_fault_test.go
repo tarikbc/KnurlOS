@@ -375,8 +375,17 @@ func TestStorageKeyCut(t *testing.T) {
 							changed := i < member || i == member && after
 							wantOld := tool != "luksKillSlot" || !changed
 							wantNew := tool != "luksAddKey" || changed
+							if tool == "luksHeaderBackup" {
+								// Each member gets a header backup immediately after
+								// its new slot. The next member still has only its old
+								// slot on both sides of this backup.
+								wantNew = i <= member
+								if r.Step != "stage" {
+									t.Fatalf("wrong header checkpoint %s", r.Step)
+								}
+							}
 							if had != wantOld || has != wantNew {
-								t.Fatalf("member %d at the wrong key boundary", i)
+								t.Fatalf("member %d: old=%v new=%v, want old=%v new=%v", i, had, has, wantOld, wantNew)
 							}
 							t.Logf("member %d: old %v, new %v", i, had, has)
 						}
