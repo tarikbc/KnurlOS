@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -758,5 +760,43 @@ func TestBrokenCertificateWhileIssuerIsDown(t *testing.T) {
 	}
 	if len(judge.Address(s, time.Now())) == 0 {
 		t.Fatal("missing certificate marked healthy")
+	}
+}
+
+// An issuer can return a certificate URL before the chain is readable.
+// Download the same certificate again instead of placing a second order.
+func TestDelayedCertificateDownload(t *testing.T) {
+	t.Parallel()
+	for _, failures := range []int32{1, 100} {
+		t.Run(fmt.Sprint(failures), func(t *testing.T) {
+			var gets, finalized atomic.Int32
+			r := start(t, func(r *rig) {
+				r.cfg.Directory = startCA(t, r.resolver(), time.Hour, func(h http.Handler) http.Handler {
+					return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+						if strings.Contains(q.URL.Path, "finalize") {
+							finalized.Add(1)
+						}
+						if strings.HasPrefix(q.URL.Path, "/certZ/") && gets.Add(1) <= failures {
+							w.Header().Set("Content-Type", "application/problem+json")
+							w.WriteHeader(http.StatusNotFound)
+							io.WriteString(w, `{"type":"urn:ietf:params:acme:error:malformed","detail":"Certificate not found","status":404}`)
+							return
+						}
+						h.ServeHTTP(w, q)
+					})
+				})
+			})
+			r.setUp(nil)
+			s := r.until("download", func(s address.Status) bool { return s.Problem != "" || s.Step == "done" })
+			if failures == 1 && (s.Step != "done" || s.Until.IsZero() || r.Certificate(domain) == nil) {
+				t.Fatal("no certificate after a temporary 404", s)
+			}
+			if failures > 1 && (s.Problem != "acme_down" || gets.Load() != 4) {
+				t.Fatal("download failure reported as DNS failure or unbounded retry", s, gets.Load())
+			}
+			if finalized.Load() != 1 || gets.Load() < 2 {
+				t.Fatal("extra issuance or no retry", finalized.Load(), gets.Load())
+			}
+		})
 	}
 }
