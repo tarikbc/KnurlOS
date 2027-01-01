@@ -148,6 +148,24 @@ func TestStorageSetupCut(t *testing.T) {
 				s.recheck(interrupted, "needs_review")
 				s.noWrites(counts, device(1), device(2))
 			}
+			if point.tool == "cryptsetup" && point.occurrence == 1 {
+				// Only an explicit owner inspection can clear an unwritten
+				// first format. A written header always requires review.
+				counts := s.writes(device(1), device(2))
+				request := fields{"id": interrupted.ID, "inspect": true}
+				s.api(s.owner, "/recheck", request, nil, 403)
+				request["password"] = password
+				var inspected storageReceipt
+				s.api(s.owner, "/recheck", request, &inspected, 200)
+				want := "failed"
+				if point.after {
+					want = "needs_review"
+				}
+				if inspected.ID != interrupted.ID || inspected.Phase != want || inspected != s.receipt(interrupted.ID) {
+					t.Fatalf("unsafe abandonment of first format %+v", inspected)
+				}
+				s.noWrites(counts, device(1), device(2))
+			}
 			if point.tool == "btrfs" {
 				s.shell("test ! -f /etc/knurlos/disks.json")
 			}
@@ -408,6 +426,62 @@ func TestStorageRemove(t *testing.T) {
 }
 
 func TestStorageDamage(t *testing.T) {
+	t.Run("survivor", func(t *testing.T) {
+		s := storageGuest(t, 3)
+		s.create(2, 2)
+		inv := s.scan()
+		survivor, lost, spare := s.member(inv, 1), s.member(inv, 2), s.member(inv, 3)
+		const identities = "cat /etc/knurlos/disks.json; cryptsetup luksUUID "
+		original := s.shell(identities + device(1))
+		// Locate one confirmed extent on both verified mappings. Damage
+		// only the survivor while offline, so a read cannot repair it.
+		first, second := s.mapping(1), s.mapping(2)
+		s.shell(fmt.Sprintf(`dd if=/dev/urandom of=/srv/knurl/witness bs=256K count=1 conv=fsync status=none
+sync -f /srv/knurl
+head -c 4096 /srv/knurl/witness >/run/witness
+systemctl stop knurlos-data.target
+umount /srv/knurl
+python3 - <<'PY'
+import os
+needle=open('/run/witness','rb').read()
+assert len(needle)==4096
+def locate(dev):
+    while chunk:=dev.read(4194304):
+        offset=chunk.find(needle)
+        if offset!=-1: return dev.tell()-len(chunk)+offset
+    raise AssertionError("mirror lacks the witness")
+with open('%s','r+b',buffering=0) as kept, open('%s','rb',buffering=0) as peer:
+    start=locate(kept)
+    other=locate(peer)
+    kept.seek(start)
+    kept.write(bytes([needle[0]^1]))
+    os.fsync(kept.fileno())
+    assert os.pread(kept.fileno(),4096,start)!=needle
+    assert os.pread(peer.fileno(),4096,other)==needle
+PY
+sync`, first, second))
+		s.disconnect([]int{2})
+		counts := s.writes(device(3))
+		if !strings.HasSuffix(counts, " 0 0\n") {
+			t.Fatal("spare not pristine", counts)
+		}
+		defer s.noWrites(counts, device(3))
+		s.inspectBlank(3)
+		req := s.request("replace", 3)
+		req["source"] = fmt.Sprintf("missing-%d", lost.Number)
+		body, _ := s.ready(req)
+		stopped := s.wait(s.submit(body), "failed")
+		if stopped.Problem != "damage" || stopped.Step != "scrub" || stopped.Member != survivor.Number {
+			t.Fatalf("wrong rejection of damaged survivor %+v", stopped)
+		}
+		now := s.scan()
+		kept, target := s.member(now, 1), s.member(now, 3)
+		if kept.ID != survivor.ID || kept.Physical != survivor.Physical || kept.Number != survivor.Number || target.ID != spare.ID || target.State != "blank" || s.shell(identities+device(1)) != original {
+			t.Fatal("replacement changed the original member identities or the spare")
+		}
+		s.shell("test ! -b " + device(2) + "; test -z \"$(wipefs --no-act --noheadings --output TYPE " + device(3) + ")\"")
+		t.Log("unchanged spare counters (device, number, sequence, sectors written and discarded)", counts)
+	})
 	for _, copies := range []int{1, 2} {
 		t.Run(fmt.Sprint(copies), func(t *testing.T) {
 			s := storageGuest(t, 2)
@@ -595,6 +669,12 @@ test "$pid" = "$(systemctl show -P MainPID knurlos-storage)"`)
 				} else if op.action == "check" || !after {
 					s.openAs("passphrase", diskKey)
 					s.checkSample(reference)
+					if op.action == "check" {
+						// The old scrub has no final result. Confirm that it is
+						// stopped before requesting and verifying a fresh check.
+						s.recheck(r, "failed")
+						s.followUpCheck(r.ID, reference)
+					}
 				} else {
 					// The tool finished before the membership receipt. Do not
 					// trust the old registration to choose the surviving disks.
@@ -647,9 +727,14 @@ func (s *storageLab) resumePassphrase(interrupted storageReceipt, next, want str
 		}
 	}
 	s.checkSample(want)
+	s.followUpCheck(resumed.ID, want)
+}
+
+func (s *storageLab) followUpCheck(previousID, want string) {
+	s.t.Helper()
 	check := s.authorize(s.plan(s.request("check", 1, 2)))
 	r := s.finish(check)
-	if r.ID == resumed.ID || r.Action != "check" {
+	if r.ID == previousID || r.Action != "check" {
 		s.t.Fatal("subsequent check did not run", r)
 	}
 	s.checkSample(want)

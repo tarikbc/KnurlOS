@@ -243,6 +243,9 @@ func register(ctx context.Context, cfg unlock.Config, expected []byte, p Plan, l
 		if err = snapshot(ctx, p); err != nil {
 			return err
 		}
+		if tool(ctx, btrfs, "filesystem", "sync", unlock.MountPoint) != nil {
+			return errVerify
+		}
 	}
 	if err = checkpoint(ctx, "verifying", "services", 0, 99); err != nil {
 		return err
