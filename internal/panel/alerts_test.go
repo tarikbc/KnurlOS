@@ -2,14 +2,16 @@ package panel
 
 import (
 	"context"
-	"github.com/tarikbc/KnurlOS/internal/alert"
-	"github.com/tarikbc/KnurlOS/internal/look"
-	"github.com/tarikbc/KnurlOS/internal/people"
-	"github.com/tarikbc/KnurlOS/internal/unlock"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/tarikbc/KnurlOS/internal/alert"
+	"github.com/tarikbc/KnurlOS/internal/delivery"
+	"github.com/tarikbc/KnurlOS/internal/look"
+	"github.com/tarikbc/KnurlOS/internal/people"
+	"github.com/tarikbc/KnurlOS/internal/unlock"
 )
 
 type noticeGate struct {
@@ -235,4 +237,254 @@ func TestAlertOptOutRetiresIncidents(t *testing.T) {
 		}
 	}
 	t.Fatal("a new subscriber would receive a recovery for an old incident")
+}
+
+// The observer used to drain and discard the first live read before its
+// initial consent check. An unknown boot read must not lose that evidence.
+func TestFirstLiveAlertAtBoot(t *testing.T) {
+	g := &noticeGate{messages: make(chan alert.Change, 8)}
+	g.enabled.Store(true)
+	store, err := people.Open(filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	w := &watch{store: store, Source: Source{Address: g, Unlock: func(context.Context) (unlock.Plan, error) { return unlock.Plan{State: "unknown"}, nil }}}
+	o := newObserver(w, g)
+	o.Live(nil, look.Facts{}, &unlock.Plan{State: "closed"}, time.Now())
+	ctx, cancel := context.WithCancel(t.Context())
+	end := make(chan error, 1)
+	go func() { end <- o.Observe(ctx, o.live) }()
+	defer func() { cancel(); <-end }()
+	select {
+	case c := <-g.messages:
+		if c.Key != "storage.locked" {
+			t.Fatal(c)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("first alert lost before consent check")
+	}
+}
+
+// A gate remembers pending recipients after its short retry batch ends.
+// The next delivery must follow a fresh read, never a stale queue entry.
+type replayNoticeGate struct {
+	noticeGate
+	pending     atomic.Pointer[delivery.Change]
+	replacement atomic.Bool
+}
+
+func (g *replayNoticeGate) ReplayStatus(context.Context) (delivery.Replay, error) {
+	s := delivery.Replay{Refresh: g.replacement.Swap(false)}
+	if c := g.pending.Load(); c != nil {
+		s.Pending = []delivery.Change{*c}
+	}
+	return s, nil
+}
+
+func TestAlertPendingAndReplacement(t *testing.T) {
+	for _, action := range []string{"outage", "410-and-confirm", "already-open", "resolution"} {
+		t.Run(action, func(t *testing.T) {
+			store, err := people.Open(filepath.Join(t.TempDir(), "panel.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			g := &replayNoticeGate{noticeGate: noticeGate{messages: make(chan alert.Change, 10)}}
+			g.enabled.Store(true)
+			state := "closed"
+			if action == "already-open" || action == "resolution" {
+				state = "open"
+			}
+			at := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+			c := alert.Changes(nil, alert.Snapshot{At: at, Lock: "closed"}, at)[0]
+			if action == "resolution" {
+				c.Transition = "resolved"
+			}
+			if err := store.RecordAlert(t.Context(), c); err != nil {
+				t.Fatal(err)
+			}
+			if action == "410-and-confirm" {
+				g.replacement.Store(true)
+			} else {
+				g.pending.Store(&c)
+			}
+			var reads atomic.Int32
+			w := &watch{store: store, Source: Source{Address: g, Unlock: func(context.Context) (unlock.Plan, error) { reads.Add(1); return unlock.Plan{State: state}, nil }}}
+			o := newObserver(w, g)
+			ctx, cancel := context.WithCancel(t.Context())
+			end := make(chan error, 1)
+			go func() { end <- o.Observe(ctx, o.live) }()
+			defer func() { cancel(); <-end }()
+			select {
+			case got := <-g.messages:
+				if reads.Load() == 0 || got.ID != c.ID {
+					t.Fatal("no fresh check", got)
+				}
+				if action == "already-open" {
+					if got.Transition != "resolved" || !got.At.After(at) {
+						t.Fatal("replayed a stale lock", got)
+					}
+				} else if got.Transition != c.Transition || !got.At.Equal(c.At) {
+					t.Fatal("new incident for a retry", got)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("the observer ignored pending delivery or the replacement phone")
+			}
+		})
+	}
+}
+
+// The gate's tests exercise three network failures. This receiver exposes
+// that same pending state after the first batch. No page or kernel event
+// wakes the observer during the outage.
+type interruptedGate struct {
+	replayNoticeGate
+	first atomic.Bool
+}
+
+func (g *interruptedGate) Deliver(ctx context.Context, c alert.Change) error {
+	if !g.first.Swap(true) {
+		g.pending.Store(&c)
+	} else {
+		g.pending.Store(nil)
+	}
+	return g.noticeGate.Deliver(ctx, c)
+}
+
+func TestAlertReconnectWithoutOpenPage(t *testing.T) {
+	for _, after := range []string{"closed", "open"} {
+		t.Run(after, func(t *testing.T) {
+			store, err := people.Open(filepath.Join(t.TempDir(), "panel.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			g := &interruptedGate{}
+			g.enabled.Store(true)
+			g.messages = make(chan alert.Change, 10)
+			var reads atomic.Int32
+			w := &watch{store: store, Source: Source{Address: g, Unlock: func(context.Context) (unlock.Plan, error) {
+				switch reads.Add(1) {
+				case 1:
+					return unlock.Plan{State: "closed"}, nil
+				case 2:
+					return unlock.Plan{State: "unknown"}, nil
+				}
+				return unlock.Plan{State: after}, nil
+			}}}
+			o := newObserver(w, g)
+			o.retryEvery = 20 * time.Millisecond
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- o.Observe(ctx, o.live) }()
+			defer func() { cancel(); <-done }()
+			next := func() alert.Change {
+				t.Helper()
+				select {
+				case c := <-g.messages:
+					return c
+				case <-time.After(2 * time.Second):
+					t.Fatal("missing delivery")
+				}
+				return alert.Change{}
+			}
+			first, second := next(), next()
+			if reads.Load() < 3 || first.ID != second.ID {
+				t.Fatal("missing fresh evidence", first, second)
+			}
+			if after == "closed" && (second.Transition != "open" || !second.At.Equal(first.At)) {
+				t.Fatal("duplicated incident", second)
+			}
+			if after == "open" && (second.Transition != "resolved" || !second.At.After(first.At)) {
+				t.Fatal("replayed a cleared fault", second)
+			}
+			select {
+			case c := <-g.messages:
+				t.Fatal("extra transition", c)
+			case <-time.After(130 * time.Millisecond):
+			}
+			if reads.Load() != 3 {
+				t.Fatal("continued to poll after delivery", reads.Load())
+			}
+		})
+	}
+}
+
+func TestAlertReplacementWithoutOptOut(t *testing.T) {
+	g := &replayNoticeGate{noticeGate: noticeGate{messages: make(chan alert.Change, 5)}}
+	g.enabled.Store(true)
+	store, err := people.Open(filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	w := &watch{store: store, Source: Source{Address: g, Unlock: func(context.Context) (unlock.Plan, error) { return unlock.Plan{State: "closed"}, nil }}}
+	o := newObserver(w, g)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- o.Observe(ctx, o.live) }()
+	defer func() { cancel(); <-done }()
+	next := func() alert.Change {
+		t.Helper()
+		select {
+		case c := <-g.messages:
+			return c
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing delivery")
+		}
+		return alert.Change{}
+	}
+	one := next()
+	// The old endpoint replied 410. The owner has already confirmed a
+	// replacement before the panel's next check. Enabled stays true.
+	g.replacement.Store(true)
+	o.Refresh()
+	two := next()
+	if one.ID != two.ID || !one.At.Equal(two.At) {
+		t.Fatal("the warning changed during re-enrollment", one, two)
+	}
+	o.Live(nil, look.Facts{}, &unlock.Plan{State: "closed"}, time.Now())
+	select {
+	case c := <-g.messages:
+		t.Fatal("extra delivery", c)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestAlertReplacementWaitsForEvidence(t *testing.T) {
+	store, err := people.Open(filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	prior := time.Now().Add(-time.Minute).Truncate(time.Millisecond)
+	c := alert.Changes(nil, alert.Snapshot{At: prior, Lock: "closed"}, prior)[0]
+	if err := store.RecordAlert(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	g := &replayNoticeGate{noticeGate: noticeGate{messages: make(chan alert.Change, 5)}}
+	g.enabled.Store(true)
+	g.replacement.Store(true)
+	var checked atomic.Int32
+	w := &watch{store: store, Source: Source{Address: g, Unlock: func(context.Context) (unlock.Plan, error) {
+		if checked.Add(1) == 1 {
+			return unlock.Plan{State: "unknown"}, nil
+		}
+		return unlock.Plan{State: "closed"}, nil
+	}}}
+	o := newObserver(w, g)
+	o.retryEvery = 20 * time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- o.Observe(ctx, o.live) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case msg := <-g.messages:
+		if msg.ID != c.ID || checked.Load() != 2 {
+			t.Fatal("did not recheck", msg)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the first unavailable read lost a replacement phone's warning")
+	}
 }

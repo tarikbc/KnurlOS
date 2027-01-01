@@ -181,11 +181,19 @@ func inspect(root string, cfg Config, boot look.Boot, volumes []look.Volume, sto
 		selected = append(selected, m.Volume)
 		p.Members = append(p.Members, m)
 	}
+	for _, v := range volumes {
+		if v.Filesystem == cfg.Filesystem && !slices.Contains(selected, v) {
+			return Plan{}, ErrConfig
+		}
+	}
 	for _, s := range stores {
 		if s.Path != MountPoint && s.ID != cfg.Filesystem {
 			continue
 		}
 		if s.Path != MountPoint || s.ID != cfg.Filesystem || s.Kind != "btrfs" || s.System || s.Problem != "" || open == 0 || s.Have != open {
+			return Plan{}, ErrConfig
+		}
+		if !s.Counted || s.Lost || s.Want != len(cfg.Members) || !s.ReadOnly && (s.Have != s.Want || p.Missing != 0) || !membership(root, s, selected) {
 			return Plan{}, ErrConfig
 		}
 		p.Mounted = true
@@ -210,10 +218,45 @@ func inspect(root string, cfg Config, boot look.Boot, volumes []look.Volume, sto
 	return p, nil
 }
 
+// Match both physical disks and the kernel's active mapper device numbers.
+// Missing or unreadable sysfs data is never evidence of a complete volume.
+func membership(root string, s look.Storage, volumes []look.Volume) bool {
+	if len(s.Disks) != s.Have {
+		return false
+	}
+	dir := filepath.Join(root, "sys/fs/btrfs", s.ID, "devices")
+	devices, err := os.ReadDir(dir)
+	if err != nil || len(devices) != s.Have {
+		return false
+	}
+	numbers := map[string]bool{}
+	for _, d := range devices {
+		b, err := os.ReadFile(filepath.Join(dir, d.Name(), "dev"))
+		if err != nil {
+			return false
+		}
+		n := strings.TrimSpace(string(b))
+		if n == "" || numbers[n] {
+			return false
+		}
+		numbers[n] = true
+	}
+	for _, v := range volumes {
+		if v.Device == "" {
+			continue
+		}
+		if v.Mapper == "" || !numbers[v.MappedNumber] || !slices.Contains(s.Disks, v.DiskID) {
+			return false
+		}
+		delete(numbers, v.MappedNumber)
+	}
+	return len(numbers) == 0
+}
+
 func (p *Plan) services(states map[string]string) {
 	p.Waiting, p.Failed = nil, nil
-	if p.State == "open" && states[Target] != "active" {
-		p.State = "mount"
+	if p.State == "mount" || p.State == "open" && states[Target] != "active" {
+		p.State = "resume"
 	}
 	for _, u := range p.Units {
 		if states[u] == "failed" || p.State == "open" && states[u] == "inactive" {

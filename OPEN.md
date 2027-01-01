@@ -39,8 +39,11 @@ The `units` list tells the panel which services to check after mounting. It does
 1. I sign in at the trusted address. I check the disk labels and the list of services that must wait.
 2. I enter the disk passphrase. KnurlOS opens each member separately. It checks the mounted file system before it starts the data target.
 3. If the browser loses the connection, I check progress. A second request for the same attempt does not restart the operation.
-4. If a disk is missing, I check cables and labels first. After a previously verified redundant layout, the panel can offer a separate read-only recovery action. It does not start data services with a missing member. An unknown layout stays closed.
-5. If the passphrase fails, I can try an existing recovery key. No panel password reset can replace a lost disk key.
+4. If the operation stops after opening all disks, I can resume the mount or service start. The panel checks the disk set again without submitting another key.
+5. If a disk is missing, I check cables and labels first. After a previously verified redundant layout, the panel can offer a separate read-only recovery action. It does not start data services with a missing member. An unknown layout stays closed.
+6. If the passphrase fails, I can try an existing recovery key. No panel password reset can replace a lost disk key.
+
+The root service keeps the last 256 operation results in `/var/lib/knurlos-open/activity.json`. It records the time, owner ID, operation ID, member number and result. It never includes the passphrase.
 
 The panel creates no filesystem, key slot or recovery key. Removing the package stops its services and leaves the registered disks and existing data alone. I keep my original Debian recovery procedure available.
 
@@ -48,10 +51,10 @@ The panel creates no filesystem, key slot or recovery key. Removing the package 
 
 I open **Server → Alerts** when I want an alert. The panel also offers this after a successful unlock. I can decline it.
 
-- **This device.** I use the trusted address. On iPhone, I open the Home Screen app first. I allow notifications and confirm that I received the test. I can turn off this destination from the same page.
+- **This device.** I use the trusted address. On iPhone, I open the Home Screen app first. I allow notifications and confirm that I received the test. I can turn off this destination from the same page. When the disks lock, I get one warning. A successful unlock clears it in the panel without another notification.
 - **Email.** I use a public mail server name for implicit TLS on port 465. The account is the full sender email address. The server must support AUTH PLAIN over TLS. I use an app password and check my inbox before I confirm receipt.
 - **Outside signal.** A server without power cannot send an alert. I create a separate HTTPS check at a Healthchecks-compatible service. I set a one-minute period and four minutes of grace. I configure a warning route there. I enter its private check URL in the panel. The gate sends an empty request every minute. It sends no file names or server labels. The service can see the source IP. A successful test means the service accepted the signal. I also test the warning route at the service. I pause the outside check before I stop the signal.
 
-The gate keeps the delivery settings on the system disk in a private file. It accepts public DNS names and verifies TLS. It refuses local destinations and redirects. It supports one email destination and up to 32 destinations in total. Only confirmed phone and email destinations receive incident alerts. The delivery queue is in memory. A gate restart can interrupt a delivery attempt.
+The gate keeps the delivery settings on the system disk in a private file. It accepts public DNS names and verifies TLS. It refuses local destinations and redirects. It supports one email destination and up to 32 destinations in total. Only confirmed phone and email destinations receive incident alerts. The gate keeps pending delivery status separately for each destination. After a failure or restart, the panel checks the facts before another attempt.
 
 Disk, mount, SMART and job events trigger checks. A capacity change without a related event can wait until the next event or open page. The panel does not poll sleeping disks for notifications.

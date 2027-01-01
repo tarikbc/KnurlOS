@@ -129,3 +129,20 @@ func TestSeveralCauses(t *testing.T) {
 		t.Fatalf("a worse fault should replace the warning: %+v", n)
 	}
 }
+
+// Transitional states are not proof of either a fresh lock or recovery.
+func TestNoExtraLockWhileOpening(t *testing.T) {
+	closed := Snapshot{At: now, Lock: "closed"}
+	first := Changes(nil, closed, now)
+	if len(first) != 1 {
+		t.Fatalf("lock: %+v", first)
+	}
+	for _, state := range []string{"opening", "mount", "mounting", "partial", "unknown"} {
+		s := Snapshot{At: now, Lock: state, Findings: []judge.Finding{{Key: "storage.locked", Light: "warn"}}}
+		for _, prev := range [][]Incident{nil, first} {
+			if got := Changes(prev, s, now); len(got) > 0 {
+				t.Fatalf("%s generated an extra notification: %v", state, got)
+			}
+		}
+	}
+}

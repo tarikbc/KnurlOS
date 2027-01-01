@@ -34,6 +34,7 @@ type Progress struct {
 }
 
 type engine struct {
+	history  string
 	active   atomic.Bool
 	dir      string
 	discover func(context.Context) (Plan, error)
@@ -45,6 +46,7 @@ type engine struct {
 }
 
 var system = &engine{
+	history:  "/var/lib/knurlos-open",
 	dir:      runtimeDir,
 	discover: func(ctx context.Context) (Plan, error) { return Discover(ctx, "/") },
 	open:     openMember, close: closeMember, mount: mount,
@@ -137,7 +139,7 @@ func (e *engine) status(ctx context.Context) (Plan, error) {
 func (e *engine) begin(ctx context.Context, rev string, key []byte, degraded bool) (Progress, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if len(key) == 0 || len(key) > 1024 || rev == "" {
+	if len(key) > 1024 || rev == "" {
 		return Progress{}, ErrStale
 	}
 	lock, err := os.OpenFile(filepath.Join(e.dir, "lock"), os.O_CREATE|os.O_RDWR, 0600)
@@ -176,10 +178,20 @@ func (e *engine) begin(ctx context.Context, rev string, key []byte, degraded boo
 	if previous.ID != "" {
 		expected = digest([]string{expected, previous.ID})
 	}
-	if expected != rev || p.Mounted || p.State == "off" || degraded != (p.Missing != 0) || degraded && !p.Degraded {
+	// A retry can only finish a complete set of open mappings. There is
+	// no key in this request, so it cannot open an additional member.
+	resume := len(key) == 0
+	if resume && (p.Missing != 0 || p.ReadOnly || p.State != "mount" && p.State != "open" || len(p.Members) == 0 || slices.ContainsFunc(p.Members, func(m Member) bool { return m.State != "open" })) {
+		return Progress{}, ErrStale
+	}
+	if expected != rev || p.Mounted && !resume || p.State == "off" || degraded != (p.Missing != 0) || degraded && !p.Degraded {
 		return Progress{}, ErrStale
 	}
 	op := Progress{ID: rand.Text(), Revision: rev, State: "opening"}
+	actor := Owner(ctx)
+	if err := e.record(op, actor); err != nil {
+		return Progress{}, err
+	}
 	if err := e.save(op); err != nil {
 		return Progress{}, err
 	}
@@ -194,7 +206,7 @@ func (e *engine) begin(ctx context.Context, rev string, key []byte, degraded boo
 		defer clear(secret)
 		work, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		problem := e.execute(work, p, secret, degraded, op)
+		problem := e.execute(work, p, secret, degraded, op, actor)
 		if problem != "" {
 			slog.Warn("disk operation failed", "operation", op.ID, "problem", problem)
 		}
@@ -202,7 +214,7 @@ func (e *engine) begin(ctx context.Context, rev string, key []byte, degraded boo
 	return op, nil
 }
 
-func (e *engine) execute(ctx context.Context, p Plan, key []byte, degraded bool, op Progress) (problem string) {
+func (e *engine) execute(ctx context.Context, p Plan, key []byte, degraded bool, op Progress, actor int64) (problem string) {
 	var opened []Member
 	defer func() {
 		op.State = "done"
@@ -212,10 +224,10 @@ func (e *engine) execute(ctx context.Context, p Plan, key []byte, degraded bool,
 				e.close(m)
 			}
 		}
-		if err := e.save(op); err != nil {
+		if err := errors.Join(e.record(op, actor), e.save(op)); err != nil {
 			slog.Error("cannot record the disk result")
 		}
-		slog.Info("disk operation", "operation", op.ID, "member", op.Member, "result", op.State)
+		slog.Info("disk operation", "operation", op.ID, "owner", actor, "member", op.Member, "result", op.State)
 	}()
 	for i, m := range p.Members {
 		if m.State != "closed" {

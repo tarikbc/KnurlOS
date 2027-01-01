@@ -76,3 +76,11 @@ type Service interface {
 	SignalStatus(context.Context) (SignalStatus, error)
 	ChangeSignal(context.Context, SignalRequest) (SignalStatus, error)
 }
+
+// Replay contains no channel IDs, settings, addresses or raw findings. Pending
+// includes work in flight. Refresh asks the observer to check active incidents
+// for a changed set of receivers.
+type Replay struct {
+	Pending []Change `json:"pending"`
+	Refresh bool     `json:"refresh"`
+}

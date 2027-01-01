@@ -19,6 +19,14 @@ func deliveryRoutes(calls *http.ServeMux, d delivery.Service, send func(http.Res
 		return true
 	}
 	calls.HandleFunc("GET /alerts", func(w http.ResponseWriter, r *http.Request) { v, err := d.Alerts(r.Context()); send(w, v, err) })
+	if replay, ok := d.(interface {
+		ReplayStatus(context.Context) (delivery.Replay, error)
+	}); ok {
+		calls.HandleFunc("GET /alerts/replay", func(w http.ResponseWriter, r *http.Request) {
+			v, err := replay.ReplayStatus(r.Context())
+			send(w, v, err)
+		})
+	}
 	calls.HandleFunc("GET /alerts/enabled", func(w http.ResponseWriter, r *http.Request) { v, err := d.AlertsEnabled(r.Context()); send(w, v, err) })
 	calls.HandleFunc("POST /alerts/change", func(w http.ResponseWriter, r *http.Request) {
 		var in changeRequest
@@ -74,5 +82,10 @@ func (r *Remote) SignalStatus(ctx context.Context) (status delivery.SignalStatus
 }
 func (r *Remote) ChangeSignal(ctx context.Context, in delivery.SignalRequest) (status delivery.SignalStatus, err error) {
 	err = r.call(ctx, http.MethodPost, "/signal", in, &status)
+	return
+}
+
+func (r *Remote) ReplayStatus(ctx context.Context) (status delivery.Replay, err error) {
+	err = r.call(ctx, http.MethodGet, "/alerts/replay", nil, &status)
 	return
 }

@@ -3,6 +3,7 @@ package unlock
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/tarikbc/KnurlOS/internal/look"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,5 +97,44 @@ func TestDiscover(t *testing.T) {
 				t.Fatal("unsafe configuration accepted")
 			}
 		})
+	}
+}
+
+func TestMountMembership(t *testing.T) {
+	root, _, _ := layout(t, 1)
+	p, err := Discover(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := p.Members[0].Volume
+	v.Mapper, v.Filesystem, v.Kind = "knurl-1", fsID, "btrfs"
+	v.MappedNumber = "253:0"
+	put(t, root, "sys/fs/btrfs/"+fsID+"/devices/dm-0/dev", "253:0")
+	store := look.Storage{Path: MountPoint, ID: fsID, Kind: "btrfs", Have: 1, Want: 1, Disks: []string{v.DiskID}, Counted: true}
+	if _, err := inspect(root, p.Config, p.Boot, []look.Volume{v}, []look.Storage{store}); err != nil {
+		t.Fatal("rejected exact match", err)
+	}
+	for _, bad := range []string{"device number", "missing", "extra", "unknown", "lost", "other", "same UUID"} {
+		s := store
+		volumes := []look.Volume{v}
+		switch bad {
+		case "device number":
+			volumes[0].MappedNumber = "253:9"
+		case "missing":
+			s.Want = 2
+		case "extra":
+			s.Disks = []string{"TEST-1", "EXTRA"}
+		case "unknown":
+			s.Counted = false
+		case "lost":
+			s.Lost = true
+		case "other":
+			s.Disks = []string{"EXTRA"}
+		case "same UUID":
+			volumes = append(volumes, look.Volume{Serial: "OTHER", UUID: id(8), Mapper: "another", Filesystem: fsID})
+		}
+		if _, err := inspect(root, p.Config, p.Boot, volumes, []look.Storage{s}); err == nil {
+			t.Error("accepted", bad)
+		}
 	}
 }

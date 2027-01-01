@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tarikbc/KnurlOS/internal/alert"
+	"github.com/tarikbc/KnurlOS/internal/delivery"
 	"github.com/tarikbc/KnurlOS/internal/judge"
 	"github.com/tarikbc/KnurlOS/internal/look"
 	"github.com/tarikbc/KnurlOS/internal/unlock"
@@ -32,10 +33,15 @@ type Observer struct {
 	lastHealth  time.Time
 	lastAddress time.Time
 	lastLock    time.Time
+
+	retryEvery time.Duration
+	recheck    map[string]alert.Change
+	queued     bool
 }
 
 func newObserver(w *watch, g transitionGate) *Observer {
-	return &Observer{server: w, gate: g, live: make(chan alert.Snapshot, 1), refresh: make(chan struct{}, 1)}
+	return &Observer{server: w, gate: g, live: make(chan alert.Snapshot, 1), refresh: make(chan struct{}, 1),
+		retryEvery: 30 * time.Second, recheck: map[string]alert.Change{}}
 }
 
 func (o *Observer) Refresh() {
@@ -107,6 +113,11 @@ func (o *Observer) Observe(ctx context.Context, changes <-chan alert.Snapshot) e
 		}
 	}()
 	enabled := false
+	var input <-chan alert.Snapshot // hold the first live observation until we know consent
+	replay, canReplay := o.gate.(interface {
+		ReplayStatus(context.Context) (delivery.Replay, error)
+	})
+	delay := o.retryEvery
 	for {
 		var name string
 		var at time.Time
@@ -135,7 +146,7 @@ func (o *Observer) Observe(ctx context.Context, changes <-chan alert.Snapshot) e
 				deadlines[kind] = due
 			}
 			continue
-		case s, ok := <-changes:
+		case s, ok := <-input:
 			if !ok {
 				return nil
 			}
@@ -145,7 +156,7 @@ func (o *Observer) Observe(ctx context.Context, changes <-chan alert.Snapshot) e
 			sample = s
 		case <-timer:
 			delete(deadlines, name)
-			if name == "settings" {
+			if name == "settings" || name == "replay" {
 				call, cancel := context.WithTimeout(ctx, addressTime)
 				on, err := o.gate.AlertsEnabled(call)
 				cancel()
@@ -157,8 +168,13 @@ func (o *Observer) Observe(ctx context.Context, changes <-chan alert.Snapshot) e
 					stop = o.startSources(ctx, events)
 				}
 				enabled = on
-				clear(deadlines)
+				input = changes
+				if name == "settings" || !enabled {
+					clear(deadlines)
+				}
 				if !enabled {
+					clear(o.recheck)
+					delay = o.retryEvery
 					// A future subscriber should hear about current incidents,
 					// never the recovery of one that predated their consent.
 					if err := o.server.store.RetireAlerts(ctx); err != nil && ctx.Err() == nil {
@@ -170,8 +186,21 @@ func (o *Observer) Observe(ctx context.Context, changes <-chan alert.Snapshot) e
 					}
 					continue
 				}
-				for _, kind := range []string{"disks", "jobs", "address"} {
-					deadlines[kind] = time.Now()
+				if name == "settings" {
+					for _, kind := range []string{"disks", "jobs", "address"} {
+						deadlines[kind] = time.Now()
+					}
+				}
+				if canReplay {
+					call, cancel := context.WithTimeout(ctx, addressTime)
+					status, err := replay.ReplayStatus(call)
+					cancel()
+					if err != nil || o.scheduleChecks(ctx, status, deadlines) != nil || len(o.recheck) > 0 {
+						deadlines["replay"] = time.Now().Add(delay)
+						delay = min(5*time.Minute, 2*delay)
+					} else {
+						delay = o.retryEvery
+					}
 				}
 				continue
 			}
@@ -193,11 +222,55 @@ func (o *Observer) Observe(ctx context.Context, changes <-chan alert.Snapshot) e
 				deadlines["jobs"] = next
 			}
 		}
+		o.queued = false
 		if err := o.dispatch(ctx, sample); err != nil && ctx.Err() == nil {
 			// Recheck the facts on retry. A failure may have cleared meanwhile.
 			deadlines["settings"] = time.Now().Add(30 * time.Second)
 		}
+		if o.queued && canReplay && deadlines["replay"].IsZero() {
+			deadlines["replay"] = time.Now().Add(o.retryEvery)
+		}
 	}
+}
+
+// The gate owns the destination-specific delivery state. Retry only the
+// relevant readers. In particular, an offline phone never causes a SMART
+// read just because a lock notification is waiting.
+func (o *Observer) scheduleChecks(ctx context.Context, status delivery.Replay, deadlines map[string]time.Time) error {
+	check := func(c alert.Change) {
+		if old, ok := o.recheck[c.ID]; ok && old.At.After(c.At) {
+			return
+		}
+		o.recheck[c.ID] = c
+		source := "disks"
+		switch {
+		case strings.HasPrefix(c.Key, "job."):
+			source = "jobs"
+		case strings.HasPrefix(c.Key, "address."):
+			source = "address"
+		case c.Key == "disk.failing" || c.Key == "disk.old" || c.Key == "disk.hot":
+			source = "health"
+		}
+		deadlines[source] = time.Now()
+	}
+	// A newly confirmed phone can arrive while the helper is restarting.
+	// A missing observation must not consume the request to recheck it.
+	for _, c := range o.recheck {
+		check(c)
+	}
+	if status.Refresh {
+		active, err := o.server.store.Incidents(ctx)
+		if err != nil {
+			return err
+		}
+		for _, c := range active {
+			check(c)
+		}
+	}
+	for _, c := range status.Pending {
+		check(c)
+	}
+	return nil
 }
 
 func (o *Observer) observeSource(ctx context.Context, kind string) (s alert.Snapshot, next time.Time, err error) {
@@ -273,13 +346,15 @@ func (o *Observer) dispatch(ctx context.Context, s alert.Snapshot) error {
 	if err != nil {
 		return err
 	}
-	for _, c := range alert.Changes(previous, s, now) {
+	for _, c := range alert.Recheck(previous, o.recheck, s, now.Truncate(time.Millisecond)) {
 		call, cancel := context.WithTimeout(ctx, addressTime)
 		err = o.gate.Deliver(call, c)
 		cancel()
 		if err != nil {
 			return err
 		}
+		o.queued = true
+		delete(o.recheck, c.ID)
 		if err := o.server.store.RecordAlert(ctx, c); err != nil {
 			slog.Warn("the panel could not save the alert transition")
 			return err

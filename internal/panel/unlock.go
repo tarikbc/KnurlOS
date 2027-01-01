@@ -75,7 +75,8 @@ func (a *api) openDisks(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &in) {
 		return
 	}
-	if len(in.Secret) == 0 || len(in.Secret) > 1024 || in.Revision == "" || in.Kind != "passphrase" && in.Kind != "recovery" {
+	resume := in.Kind == "resume"
+	if in.Revision == "" || resume && (in.Secret != "" || in.Degraded) || !resume && (len(in.Secret) == 0 || len(in.Secret) > 1024 || in.Kind != "passphrase" && in.Kind != "recovery") {
 		send(w, 400, failure{Error: "bad_request"})
 		return
 	}
@@ -99,7 +100,7 @@ func (a *api) openDisks(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if p.State == "off" || p.Mounted || p.Revision != in.Revision || in.Degraded != (p.Missing > 0) || in.Degraded && !p.Degraded {
+	if p.State == "off" || resume != (p.State == "resume") || p.Mounted && !resume || p.Revision != in.Revision || in.Degraded != (p.Missing > 0) || in.Degraded && !p.Degraded {
 		send(w, 409, failure{Error: "stale"})
 		return
 	}
@@ -129,7 +130,7 @@ func (a *api) openDisks(w http.ResponseWriter, r *http.Request) {
 	secret := []byte(in.Secret)
 	in.Secret = ""
 	defer clear(secret)
-	op, err := a.watch.Open(r.Context(), in.Revision, secret, in.Degraded)
+	op, err := a.watch.Open(unlock.WithOwner(r.Context(), person.ID), in.Revision, secret, in.Degraded)
 	if errors.Is(err, unlock.ErrStale) {
 		refund()
 		send(w, 409, failure{Error: "stale"})
