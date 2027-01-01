@@ -4,6 +4,7 @@ Documentation=https://github.com/tarikbc/KnurlOS
 StartLimitIntervalSec=0
 
 [Service]
+LimitCORE=0
 Type=notify
 ExecStart=/usr/bin/knurlos panel
 Slice=knurlos.slice

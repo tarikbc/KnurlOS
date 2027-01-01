@@ -72,6 +72,7 @@ func modes() []mode {
 				})
 			})
 		}},
+		{"open", "open registered disks (systemd starts this)", func(_, errs io.Writer) int { return serve(errs, helper.RunOpener) }},
 		{"helper", "read the disks, the apps and the jobs (systemd starts this)", func(_, errs io.Writer) int {
 			return serve(errs, runHelper)
 		}},

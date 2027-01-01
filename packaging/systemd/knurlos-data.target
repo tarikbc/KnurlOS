@@ -1,0 +1,6 @@
+[Unit]
+Description=Services that need the verified data filesystem
+ConditionPathIsMountPoint=/srv/knurl
+ConditionPathIsReadWrite=/srv/knurl
+BindsTo=srv-knurl.mount
+After=srv-knurl.mount

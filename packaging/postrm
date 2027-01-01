@@ -8,9 +8,9 @@ fi
 # "remove" keeps the accounts, the certificate and the settings. "purge" does not.
 if [ "$1" = purge ]; then
 	if [ -x /usr/bin/deb-systemd-helper ]; then
-		deb-systemd-helper purge knurlos-helper.socket knurlos-panel.service knurlos-gate.service >/dev/null || true
+		deb-systemd-helper purge knurlos-open.socket knurlos-helper.socket knurlos-panel.service knurlos-gate.service >/dev/null || true
 	fi
-	rm -rf /var/lib/knurlos /var/lib/knurlos-gate
+	rm -rf /var/lib/knurlos-open /run/knurlos-open /var/lib/knurlos /var/lib/knurlos-gate
 	rm -f /etc/knurlos/gate.env
 	rmdir /etc/knurlos 2>/dev/null || true
 fi

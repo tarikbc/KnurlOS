@@ -15,11 +15,14 @@ import (
 	"github.com/tarikbc/KnurlOS/internal/judge"
 	"github.com/tarikbc/KnurlOS/internal/look"
 	"github.com/tarikbc/KnurlOS/internal/people"
+	"github.com/tarikbc/KnurlOS/internal/unlock"
 	"github.com/tarikbc/KnurlOS/words"
 )
 
 // Source is where the facts about the server come from.
 type Source struct {
+	Unlock  func(context.Context) (unlock.Plan, error)
+	Open    func(context.Context, string, []byte, bool) (unlock.Progress, error)
 	Look    func(ctx context.Context) (look.Facts, error)
 	Log     func(ctx context.Context, kind, id string) ([]string, error)
 	Address Address
@@ -29,6 +32,10 @@ type Source struct {
 // the gate, which has the network.
 func Sockets(helperPath, gatePath string) Source {
 	return Source{
+		Unlock: func(ctx context.Context) (unlock.Plan, error) { return helper.AskUnlock(ctx, helperPath) },
+		Open: func(ctx context.Context, rev string, key []byte, ro bool) (unlock.Progress, error) {
+			return helper.AskOpen(ctx, helperPath, rev, key, ro)
+		},
 		Look: func(ctx context.Context) (look.Facts, error) { return helper.Ask(ctx, helperPath) },
 		Log: func(ctx context.Context, kind, id string) ([]string, error) {
 			return helper.AskLog(ctx, helperPath, kind, id)
@@ -51,6 +58,7 @@ type watch struct {
 // so its own clock can be wrong.
 type serverView struct {
 	Now      time.Time       `json:"now"`
+	Unlock   *unlock.Plan    `json:"unlock,omitempty"`
 	Findings []judge.Finding `json:"findings"`
 	Facts    look.Facts      `json:"facts"`
 	Address  *address.Status `json:"address"` // null if the gate does not answer
@@ -76,9 +84,11 @@ func (w *watch) view(ctx context.Context) (v serverView, err error) {
 		err    error
 	}
 	gate := make(chan reply, 1)
+	disks := make(chan unlock.Plan, 1)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { s, err := w.addressNow(ctx); gate <- reply{s, err} }()
+	go func() { disks <- w.diskPlan(ctx) }()
 	f, err := w.look(ctx)
 	if err != nil {
 		return v, err
@@ -102,6 +112,10 @@ func (w *watch) view(ctx context.Context) (v serverView, err error) {
 		v.Findings = judge.Join(v.Findings, judge.Unseen("address"))
 	} else {
 		v.Findings, v.Address = judge.Join(v.Findings, judge.Address(a, v.Now)), &a
+	}
+	p := <-disks
+	if p.State != "off" {
+		v.Unlock = &p
 	}
 	return v, nil
 }

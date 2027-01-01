@@ -26,6 +26,7 @@ const (
 )
 
 type api struct {
+	disks attempts
 	store *people.Store
 	limit *people.Limiter // for passwords
 	codes *people.Limiter // for codes: one address must not use up all tries
@@ -44,9 +45,11 @@ func Handler(s *people.Store, l *people.Limiter, source Source, files fs.FS) htt
 }
 
 func handler(s *people.Store, l *people.Limiter, server *watch, files fs.FS) http.Handler {
-	a := &api{store: s, limit: l, codes: people.NewLimiter(), watch: server, mark: rand.Text()}
+	a := &api{disks: attempts{limit: people.NewLimiter()}, store: s, limit: l, codes: people.NewLimiter(), watch: server, mark: rand.Text()}
 	calls := http.NewServeMux()
 	a.deviceRoutes(calls)
+	calls.HandleFunc("GET /api/unlock", a.owner(a.diskState))
+	calls.HandleFunc("POST /api/unlock", a.owner(a.openDisks))
 	calls.HandleFunc("GET /api/state", a.state)
 	calls.HandleFunc("POST /api/setup/check", a.setupCheck)
 	calls.HandleFunc("POST /api/setup", a.setup)
