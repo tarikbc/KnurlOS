@@ -98,3 +98,24 @@ export function existingPaper(v, action, disks) {
   })
   v.show(t(`store.action.${action}`), test ? t('store.find') : t('store.private'), plate(disks), enter)
 }
+
+// A partial rotation needs the original passphrase and the exact replacement.
+// No new paper is issued. The owner enters both credentials again.
+export function resumeCredentials(v, action, disks, review) {
+  const paper = action == 'recovery'
+  const enter = privateForm(t('store.review'), [
+    diskPassword('secret', t('store.originalPass')),
+    paper ? [field('paper', t('store.replacementPaper'), {type: 'password', autocomplete: 'off', inputMode: 'numeric'}),
+      note(t('store.allGroups'))] : [diskPassword('next', t('store.replacementPass')), diskPassword('repeat', t('store.repeat'))],
+  ], ({secret, next, paper: digits}) => {
+    if (paper) {
+      next = digits.replace(/[ -]/g, '')
+      for (let i = 0; i < 8; i++) {
+        if (!validGroup(next.slice(i * 6, i * 6 + 6))) return {field: 'paper', text: t('unlock.group', {n: i + 1})}
+      }
+      if (next.length != 48) return {field: 'paper', text: t('store.allGroups')}
+    }
+    review({secret, next})
+  })
+  v.show(t('store.finishKey'), t('store.resumeHint'), plate(disks), [notice(t('store.bothPapers')), enter])
+}

@@ -109,12 +109,19 @@ I shut down the server before I touch a disk or cable.
 I wait for the power light to go out.
 
 - **Add a disk**. I check the new label and the proposed number of copies.
-- **Replace a disk**. I leave each disk marked **Keep** in place. I use a replacement at least as large in bytes as the original.
+- **Replace a disk**. I use a replacement at least as large in bytes as the original.
+  - If the original disk still works, I keep it connected until KnurlOS copies the files and verifies the replacement.
+  - I use a separate connection for the new disk. I stop if I cannot connect both disks together.
+  - If the original disk is missing, I leave all remaining disks connected. I check the cables before I continue.
 - **Change the layout**. I check how many failures the new layout can tolerate. Fewer copies reduce protection.
 - **Repair on the remaining disks**. I use this only when KnurlOS verifies the previous layout and offers the action. I keep the old disk separate.
 - **Move to encrypted storage**. I use an unmounted ext4, XFS or Btrfs source and a separate spare disk. I allow extra space for metadata. KnurlOS compares the copy in `/srv/knurl/files/import` with the original. I keep the original until I verify the new copy and my separate backup.
 
 I select **Check the new disk** after a hardware change.
+If the new disk needs inspection, I select **Inspect** beside its label.
+I compare the label again after the check.
+I never disconnect the source to make room for the new disk.
+One copy gives me no protection if I lose the source.
 I stop if the label or size differs.
 Adding or replacing a member erases the new target.
 I keep the current disk passphrase and recovery key available.
@@ -136,6 +143,35 @@ It cannot prove that the step finished.
 If the result remains uncertain, I stop and keep the operation records.
 I do not repeat an erase or clear a record to start another job.
 A package rollback cannot undo a disk write.
+
+### The first format stopped
+
+**Check again** reads the operation status.
+If the first format stopped before it wrote any data, I can select **Check for an empty disk**.
+I enter my panel password and select **Check without writing**.
+KnurlOS checks each original target. This check never starts a format.
+
+If KnurlOS verifies all the original blank targets, it marks the old setup as stopped.
+I select **Start a new review** to check my choices again.
+I still need to approve any new operation separately.
+
+If KnurlOS cannot verify every target, I keep the disks connected and check the labels.
+I do not format the disks.
+
+### An interrupted key change
+
+1. I reconnect all original members with the power off.
+2. I restart the server and open the disks.
+3. I select **Check again** for the interrupted operation.
+4. I select **Finish the key change** only if KnurlOS verifies the full set.
+5. I enter the original disk passphrase.
+6. I enter the same replacement passphrase or all 48 digits from the new recovery paper.
+7. I enter the panel password.
+8. I check each disk label before I confirm.
+
+Finishing the change can remove the old key from the disks.
+I keep both keys until the operation finishes and I verify all members.
+I stop if I cannot identify the original disks or the replacement key.
 
 ## Keys and disk care
 

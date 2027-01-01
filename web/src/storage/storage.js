@@ -6,8 +6,8 @@ import {at, moment} from '../format.js'
 import {list, row, title} from '../parts.js'
 import {assertion} from '../phone.js'
 import {h, mark, t} from '../ui.js'
-import {care, labels, migration, restore} from './change.js'
-import {credentials, currentPass, panelPassword, privateForm} from './keys.js'
+import {care, checkedSpare, labels, members, migration, restore, sameMembers, verifiedMembers} from './change.js'
+import {credentials, currentPass, panelPassword, privateForm, resumeCredentials} from './keys.js'
 import {chooseDisks, slide} from './layout.js'
 import {allow, choice, consequence, copyName, explain, heading, ids, key, name, notice, plate} from './parts.js'
 
@@ -16,6 +16,10 @@ document.head.append(h('link', {rel: 'stylesheet', href: new URL('./storage.css'
 const endpoint = '/api/storage'
 const waiting = job => ['planned', 'confirmed', 'running', 'verifying'].includes(job.phase)
 const blocked = job => job && !['complete', 'failed'].includes(job.phase)
+const interruptedFormat = r => r.phase == 'needs_review' && r.action == 'create' && r.step == 'format'
+const interruptedKey = r => r?.phase == 'needs_review' && ['passphrase', 'recovery'].includes(r.action)
+const resumable = (inv, r) => interruptedKey(r) && inv.job?.id == r.id && inv.job.action == r.action &&
+  inv.job.phase == r.phase && verifiedMembers(inv)
 const erase = action => ['create', 'add', 'replace', 'migrate'].includes(action)
 const risky = action => !['keep', 'check', 'restore'].includes(action)
 const safe = (text, fallback) => text.startsWith('store.') ? fallback : text
@@ -46,8 +50,8 @@ export function start(panel, slot, state) {
     const d = v.draft
     if (!d) return
     v.draft = null
-    d.secret = d.next = d.token = ''
-    if (!d.sent) call(endpoint + '/cancel', {id: d.id})
+    d.password = d.secret = d.next = d.token = ''
+    if (!d.sent && !d.resume) call(endpoint + '/cancel', {id: d.id})
   }
   function expire(ms) {
     clearTimeout(expires)
@@ -94,7 +98,7 @@ export function start(panel, slot, state) {
     busy = true
     const start = page
     slot.setAttribute('aria-busy', 'true')
-    const slow = ['preview', 'testpaper', 'reveal'].includes(path)
+    const slow = ['preview', 'testpaper', 'reveal'].includes(path) || path == 'recheck' && body.inspect
     const answer = await call(path ? endpoint + '/' + path : endpoint, body, slow ? 65000 : undefined)
     if (start != page || !here()) {
       if (path == 'plan' && answer.ok) call(endpoint + '/cancel', {id: answer.data.id})
@@ -104,7 +108,7 @@ export function start(panel, slot, state) {
     slot.removeAttribute('aria-busy')
     if (answer.status == 401 || answer.data.error == 'not_owner') return panel.out()
     if (answer.ok || handled.includes(answer.data.error)) return answer
-    if (path == 'confirm' && (!answer.status || answer.status >= 500)) {
+    if (['confirm', 'resume'].includes(path) && (!answer.status || answer.status >= 500)) {
       drop()
       progress()
       return
@@ -143,7 +147,7 @@ export function start(panel, slot, state) {
     if (!d.id || deadline <= 0 || d.intent?.action != action || d.intent.revision != intent.revision ||
         d.intent.source != intent.source || d.intent.copies != intent.copies || !same(d.intent.ids, intent.ids) ||
         !same(d.intent.folders, intent.folders) || !same(ids(d.disks ?? []), intent.ids) ||
-        disks.some((disk, i) => ['label', 'size', 'number', 'partition', 'state', 'format'].some(k => disk[k] != d.disks[i][k]))) return fail('stale')
+        disks.some((disk, i) => ['physical', 'label', 'size', 'number', 'partition', 'state', 'format'].some(k => disk[k] != d.disks[i][k]))) return fail('stale')
     expire(deadline)
     if (action == 'check' || action == 'keep' && disks.every(d => d.state != 'encrypted') || action == 'convert') review()
     else credentials(v)
@@ -181,40 +185,92 @@ export function start(panel, slot, state) {
     show(t('store.again'), t('store.separate'), plate(d.disks), [sign, panel.canAdd && link(t('face.key'), face)])
     if (answer.data.error == 'signin_wrong') sign.fail({field: 'password', text: t('error.password_wrong')})
   }
+  function finishKey(r) {
+    const inv = v.inv, disks = members(inv)
+    if (!resumable(inv, r)) return fail('stale')
+    resumeCredentials(v, r.action, disks, keys => {
+      const d = v.draft = {...keys, id: r.id, revision: inv.revision, resume: r}
+      expire(120000)
+      const owner = privateForm(t('store.reviewLabels'), [panelPassword(v)], ({password}) => {
+        if (d != v.draft) return
+        d.password = password
+        show(t('store.reviewLabels'), t(`store.impact.${r.action}`), plate(disks), [
+          notice(t('store.finishWarning'), 'bad'), notice(t('store.bothPapers')),
+          slide(t('store.finishKey'), () => confirm(d)),
+        ], scan, 'warn')
+      })
+      show(t('store.again'), t('store.confirmPassword'), plate(disks), owner)
+    })
+  }
   async function confirm(d) {
     if (d != v.draft || d.sent || busy) return
-    const now = await read()
+    const before = v.inv, now = await read()
     if (!now || d != v.draft) return
-    if (blocked(now.job)) {
-      drop()
-      return job(now.job)
+    if (before.bootID != now.bootID) return fail('stale')
+    if (d.resume) {
+      if (now.revision != d.revision || !resumable(now, d.resume) || !sameMembers(before, now)) return fail('stale')
+    } else {
+      if (blocked(now.job)) {
+        drop()
+        return job(now.job)
+      }
+      if (!allow(v, d.intent.action) || now.revision != d.intent.revision) return fail('stale')
+      if (['add', 'replace'].includes(d.intent.action) &&
+          (!sameMembers(before, now) || !checkedSpare(now, d.disks[0]))) return fail('stale')
     }
-    if (!allow(v, d.intent.action) || now.revision != d.intent.revision) return fail('stale')
     d.sent = true
     jobID = d.id
     clearTimeout(expires)
     show(t('store.phase.confirmed'), t('store.waitJob'), null, null, null)
-    const pending = request('confirm', {id: d.id, token: d.token, secret: d.secret, next: d.next, slide: risky(d.intent.action)})
-    d.token = d.secret = d.next = ''
+    const pending = d.resume
+      ? request('resume', {id: d.id, revision: d.revision, password: d.password, secret: d.secret, next: d.next, slide: true})
+      : request('confirm', {id: d.id, token: d.token, secret: d.secret, next: d.next, slide: risky(d.intent.action)})
+    d.password = d.token = d.secret = d.next = ''
     const answer = await pending
     if (!answer) return
     drop()
     if (answer.status != 202 || answer.data.id != jobID) return progress()
+    if (interruptedKey(answer.data)) return scan()
     job(answer.data)
   }
   async function progress() {
     if (!jobID || document.hidden || busy || !here()) return
     const answer = await request('jobs/' + encodeURIComponent(jobID), null, ['not_found'])
     if (!answer) return
+    if (answer.ok && answer.data.id == jobID && interruptedKey(answer.data)) return scan()
     if (answer.ok && answer.data.id == jobID) job(answer.data)
     else show(t('store.noResult'), t('store.uncertainJob'), null, key(t('unlock.check'), progress), null, 'warn')
   }
   async function recheckJob() {
     if (!jobID || !here() || busy) return
     const answer = await request('recheck', {id: jobID})
-    if (answer && answer.data.id === jobID) job(answer.data)
+    if (!answer) return
+    if (answer.data.id !== jobID) return fail('stale')
+    if (interruptedKey(answer.data)) return scan()
+    job(answer.data)
   }
-  function job(r) {
+  // Inspect only on explicit request. A normal progress check never reads
+  // candidate media and can never authorize a new format.
+  function inspectFormat(r) {
+    const owner = privateForm(t('store.inspectOnly'), [panelPassword(v)], async ({password}) => {
+      if (r.id != jobID || !interruptedFormat(r)) return fail('stale')
+      const answer = await request('recheck', {id: r.id, inspect: true, password}, ['signin_wrong'])
+      if (!answer) return
+      if (!answer.ok) return {field: 'password', text: t('error.password_wrong')}
+      const result = answer.data
+      if (result?.id !== r.id || result.action !== r.action || result.step !== r.step) return fail('stale')
+      if (result.phase == 'needs_review') return job(result, true)
+      if (result.phase != 'failed') return fail('stale')
+      jobID = last = null
+      show(t('store.formatStopped'), t('store.formatUnwritten'), heading(operation(result)), [
+        note(t('store.backup')), key(t('store.newReview'), scan),
+      ], null, 'warn')
+    })
+    show(t('store.inspectEmpty'), t('store.firstFormat'), heading(operation(r)), [
+      notice(t('store.noErase')), owner,
+    ], scan, 'warn')
+  }
+  function job(r, inspected = false) {
     const update = last?.id == r.id && last.phase == r.phase && last.problem == r.problem
     last = r
     jobID = r.id
@@ -227,11 +283,13 @@ export function start(panel, slot, state) {
       !!moment(r.at) && note(t('store.last', {time: at(moment(r.at))})))
     if (update && slot.querySelector('.receipt')) slot.querySelector('.receipt').replaceWith(details)
     else show(phase(r), done ? t('store.verifyResult') : move ? t('store.waitJob') : t('store.interruption'), details, [
-      r.problem && notice(explain(r.problem), 'bad'),
+      inspected ? notice(t('store.formatBlocked'), 'bad') : r.problem && notice(explain(r.problem), 'bad'),
       !done && ['passphrase', 'recovery'].includes(r.action) && notice(t('store.bothPapers')),
       !done && ['convert', 'replace', 'add', 'rebuild'].includes(r.action) && notice(t('store.incomplete')),
       done && ['create', 'recovery'].includes(r.action) && notice(t('store.both')),
-      blocked(r) ? key(t('unlock.check'), move ? progress : recheckJob) : key(t('store.done'), scan),
+      blocked(r) ? move ? key(t('unlock.check'), progress) : key(t('unlock.again'), recheckJob) : key(t('store.done'), scan),
+      interruptedFormat(r) && link(t('store.inspectEmpty'), () => inspectFormat(r)),
+      resumable(v.inv, r) && link(t('store.finishKey'), () => finishKey(r)),
       link(t('store.return'), leave),
     ], null, done ? 'ok' : move ? 'warn wait' : 'warn')
     clearTimeout(timer)

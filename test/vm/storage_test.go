@@ -61,7 +61,10 @@ systemctl stop knurlos-storage.service; systemctl daemon-reload`)
 }
 
 func TestStorageBootDisk(t *testing.T) {
-	s := storageGuest(t, 0)
+	s := storageGuest(t, 1)
+	// An inactive boot entry still protects its disk. The alias points to an
+	// ordinary Linux filesystem that would otherwise look like user data.
+	s.shell("mkfs.ext4 -q " + device(1) + "; echo '" + device(1) + " /boot/standby ext4 noauto,nofail 0 0' >>/etc/fstab; udevadm settle")
 	// Grow only the VM's disposable overlay. Disable cloud-init growth before
 	// the next boot. Debian appends partitions without moving the root.
 	s.shell(`touch /etc/growroot-disabled
@@ -81,9 +84,14 @@ swapon /dev/vda2
 mkfs.ext4 -q /dev/vda3
 mount -o ro,noload /dev/vda3 /mnt/fixture
 udevadm trigger --action=change --subsystem-match=block; udevadm settle; sync`)
-	const preserved = `sfdisk --dump /dev/vda; find /boot -type f -exec sha256sum {} + | sort; sha256sum /etc/fstab /dev/vda2 /dev/vda3`
+	preserved := `sfdisk --dump /dev/vda; find /boot -type f -exec sha256sum {} + | sort; sha256sum /etc/fstab /dev/vda2 /dev/vda3; head -c 4194304 ` + device(1) + ` | sha256sum`
 	before := s.shell(preserved)
 	inv := s.scan()
+	standby := s.member(inv, 1)
+	if standby.State != "excluded" || standby.Reason != "system" {
+		t.Fatalf("inactive boot alias was selectable %+v", standby)
+	}
+	s.api(s.owner, "/preview", fields{"ids": []string{standby.ID}, "revision": inv.Revision}, nil, 400, 409)
 	var free storageDisk
 	var excluded int
 	for _, d := range inv.Disks {
@@ -156,19 +164,19 @@ cat /proc/mdstat`
 			}
 			if kind == "md" {
 				s.shell("echo 1 >/sys/class/block/$(basename $(readlink -f " + device(2) + "))/device/delete; udevadm settle")
-			} else if kind == "ext4" {
-				s.shell("mount " + device(1) + " /mnt/fixture; echo dirty >/mnt/fixture/new; sync")
-				s.PowerCut()
-				s.Start()
-				s.shell("dumpe2fs -h " + device(1) + " 2>/dev/null | grep needs_recovery")
-				before = s.hash(device(1))
+			} else if kind == "luks" {
+				s.api(s.owner, "/preview", fields{"ids": []string{s.member(s.scan(), 1).ID}, "revision": s.scan().Revision, "secret": "invalid fixture key"}, nil, 403, 409)
 			} else {
-				return
+				s.dirty(kind)
+				before = s.hash(device(1))
 			}
 			req := s.request("preview", 1)
 			delete(req, "action")
 			var reject struct{ Error string }
-			s.api(s.owner, "/preview", req, &reject, 400, 409, 422)
+			s.api(s.owner, "/preview", req, &reject, 400, 403, 409, 422)
+			if kind != "luks" && kind != "md" && reject.Error != "dirty" {
+				t.Fatalf("wrong dirty volume result %q", reject.Error)
+			}
 			if reject.Error == "" {
 				t.Fatal("no explanation for missing member or dirty journal")
 			}
@@ -188,7 +196,7 @@ func TestStorageKeep(t *testing.T) {
 			v := s.existing(kind, "")
 			const manual = `sha256sum /etc/fstab /etc/mdadm/mdadm.conf; find /etc/systemd/system -type f -exec sha256sum {} + | sort`
 			state := s.shell(manual)
-			s.preview(v.secret, v.numbers...)
+			reviewed := s.preview(v.secret, v.numbers...)
 			p := s.plan(s.request("keep", v.numbers...))
 			if len(p.Intent.Folders) != 0 {
 				t.Fatal("implicit sharing")
@@ -209,6 +217,14 @@ func TestStorageKeep(t *testing.T) {
 			}
 			if s.shell(manual) != state {
 				t.Fatal("Debian or service configuration changed")
+			}
+			if kind == "ext4" {
+				counts := s.writes(v.devices...)
+				again := s.preview(v.secret, v.numbers...)
+				if !slices.Contains(again.Features, "kept") || slices.Contains(again.Features, "keep") || slices.Contains(again.Warnings, "collision") || !slices.Equal(again.Folders, reviewed.Folders) {
+					t.Fatalf("preview lost ownership of the new knurlos folder after reboot: %+v", again)
+				}
+				s.noWrites(counts, v.devices...)
 			}
 			s.checkLegacy(v, true)
 		})
@@ -305,9 +321,23 @@ func TestStorageCapacity(t *testing.T) {
 }
 
 func TestStorageConsent(t *testing.T) {
-	s := storageGuest(t, 1)
-	before := s.writes(device(1))
-	defer s.noWrites(before, device(1))
+	s := storageGuest(t, 2)
+	s.shell("mkfs.ext4 -q " + device(2) + "; mount " + device(2) + " /mnt/fixture; cd /mnt/fixture\n" + seed + "cd /; umount /mnt/fixture; udevadm trigger --action=change --subsystem-match=block; udevadm settle")
+	before := s.writes(device(1), device(2))
+	defer s.noWrites(before, device(1), device(2))
+	// A direct client has disk IDs, but never reviewed the existing files.
+	data := s.member(s.scan(), 2)
+	if data.Format != "ext4" || data.State != "kept" {
+		t.Fatalf("wrong ext4 fixture %+v", data)
+	}
+	direct := s.request("create", 2)
+	direct["copies"] = 1
+	var denied struct{ Error string }
+	s.api(s.owner, "/plan", direct, &denied, 409)
+	if denied.Error != "preview_required" {
+		t.Fatalf("wrong unreviewed create refusal %q", denied.Error)
+	}
+	s.noWrites(before, device(1), device(2))
 	// No family management UI exists yet. Seed a synthetic family login from
 	// the guest's own fixture account, retaining the real authentication path.
 	s.shell(`runuser -u knurlos -- python3 - <<'PY'
@@ -488,7 +518,7 @@ st=os.lstat(p)
 assert stat.S_ISREG(st.st_mode) and st.st_uid==0 and st.st_mode&0o077==0
 assert open(p,"rb").read().strip()==sys.stdin.buffer.read()
 '
-! runuser -u knurlos -- test -r /srv/knurl/system/private/recovery
+if runuser -u knurlos -- test -r /srv/knurl/system/private/recovery; then exit 1; fi
 btrfs subvolume show /srv/knurl/system/private
 for disk in /dev/disk/by-id/ata-QEMU_HARDDISK_GUEST*; do
  f="/var/lib/knurlos-storage/headers/$(cryptsetup luksUUID "$disk").header"
@@ -763,9 +793,9 @@ case "$*" in
 esac
 case "$(cat /run/drive-state)" in
  asleep) echo '{"smartctl":{"exit_status":3,"messages":[{"string":"Device is in STANDBY mode"}]}}'; exit 3 ;;
- failed) echo '{"smartctl":{"exit_status":4}}'; exit 4 ;;
- *) echo '{"smartctl":{"exit_status":0},"smart_status":{"passed":true}}' ;;
+ failed) case "$*" in *--test=short*) echo '{"smartctl":{"exit_status":4}}'; exit 4 ;; esac ;;
 esac
+echo '{"smartctl":{"exit_status":0},"smart_status":{"passed":true}}'
 SH
 chmod 755 /opt/standby
 printf '[Service]\nBindReadOnlyPaths=/opt/standby:/usr/sbin/smartctl\n' >/run/systemd/system/knurlos-care.service.d/test.conf
@@ -787,7 +817,7 @@ awk '{print $3,$7}' /sys/class/block/$d/stat`
 	}
 	s.shell("echo awake >/run/drive-state; systemctl start knurlos-care.service")
 	first := s.scan().Summary
-	if first.Care.State != "complete" || first.LastCheck.IsZero() || !first.Paper {
+	if first.Care.State != "complete" || first.Care.File != "complete" || first.Care.Recovery != "complete" || first.Care.Self != "started" || first.LastCheck.IsZero() || !first.Paper {
 		t.Fatalf("automatic result %+v", first)
 	}
 	s.api(s.owner, "/testpaper", fields{"password": password, "secret": diskKey, "index": 1, "group": paper[:6]}, nil, 204)
@@ -796,7 +826,7 @@ awk '{print $3,$7}' /sys/class/block/$d/stat`
 		t.Fatal("manual and automatic checks are indistinguishable")
 	}
 	s.shell("date -s '+8 days'; echo failed >/run/drive-state; systemctl start knurlos-care.service || true")
-	if got := s.scan().Summary.Care; got.State != "failed" || got.Problem == "" {
+	if got := s.scan().Summary.Care; got.State != "failed" || got.Problem == "" || got.Self != "failed" {
 		t.Fatalf("no weekly failure %+v", got)
 	}
 	s.shell("date -s '+24 days'; echo awake >/run/drive-state; systemctl start knurlos-care.service")
@@ -844,4 +874,34 @@ getfacl -nc Photos | grep -qx 'user:1203:r-x'
 		}
 	}
 	s.shell("umount /mnt/fixture")
+}
+
+func (s *storageLab) dirty(kind string) {
+	s.t.Helper()
+	args := ""
+	if kind == "btrfs" {
+		args = "-o commit=300 "
+	}
+	// Sync the old tree before creating a journal-only update. Do not
+	// unmount the disk. The next boot must not replay anything by itself.
+	s.shell("mount " + args + device(1) + " /mnt/fixture\n" + `cd /mnt/fixture
+sync -f .
+mkdir pending
+python3 - <<'PY'
+import os
+with open("pending/last","wb") as f:
+ f.write(os.urandom(16384))
+ f.flush()
+ os.fsync(f.fileno())
+os.fsync(os.open("pending",os.O_DIRECTORY))
+PY`)
+	s.PowerCut()
+	s.Start()
+	s.shell("dev=" + device(1) + "\n" + map[string]string{
+		"ext4": `dumpe2fs -h "$dev" 2>/dev/null | grep needs_recovery`,
+		"xfs": `status=0
+xfs_repair -n -m 128 "$dev" >/run/xfs-status 2>&1 || status=$?
+if [ "$status" != 2 ]; then grep -Ei 'valuable metadata|dirty log|needs to be replayed' /run/xfs-status; fi`,
+		"btrfs": `btrfs inspect-internal dump-super "$dev" | awk '$1=="log_root" && $2>0 {dirty=1} END{exit !dirty}'`,
+	}[kind])
 }

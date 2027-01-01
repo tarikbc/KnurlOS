@@ -84,12 +84,27 @@ func (s *storageLab) restartAt(body fields, r storageReceipt) storageReceipt {
 	s.PowerCut()
 	s.Start()
 	s.owner.wantPerson("alex")
+	var devices []string
+	for _, d := range s.disks {
+		if d.kind == "sata" {
+			devices = append(devices, atDisk+d.serial)
+		}
+	}
+	before := s.writes(devices...)
+	s.api(s.owner, "/confirm", body, nil, 409)
+	// The same owner in a fresh session can inspect the interrupted job.
+	// Neither session may replay an old confirmation.
+	s.owner = s.browser(s.t, 443)
+	s.owner.http.Timeout = time.Minute
+	s.owner.want("POST", "/api/signin", map[string]string{"name": "alex", "password": password}, 200, "alex")
 	s.api(s.owner, "/confirm", body, nil, 409)
 	got := s.receipt(r.ID)
 	if got.Phase != "needs_review" && got.Phase != "paused" || got.Member != r.Member || got.Step != r.Step || got.Problem == "" {
 		s.t.Fatalf("lost interrupted operation %+v after %+v", got, r)
 	}
+	s.recheck(got, "needs_review")
 	s.shell("! systemctl is-active --quiet knurlos-data.target && ! mountpoint -q /srv/knurl")
+	s.noWrites(before, devices...)
 	return got
 }
 
@@ -99,7 +114,8 @@ func TestStorageSetupCut(t *testing.T) {
 		{"cryptsetup", "luksFormat", 1, true},
 		{"cryptsetup", "luksFormat", 2, false},
 		{"cryptsetup", "luksFormat", 2, true},
-		{"mkfs.btrfs", "", 1, false}, {"mkfs.btrfs", "", 1, true},
+		// Match the write, never the earlier "-O list-all" query.
+		{"mkfs.btrfs", "-q -d", 1, false}, {"mkfs.btrfs", "-q -d", 1, true},
 		{"systemd-mount", "", 1, false}, {"systemd-mount", "", 1, true},
 		// The sync immediately precedes registration. The next systemctl
 		// call follows it and starts the data target.
@@ -114,9 +130,23 @@ func TestStorageSetupCut(t *testing.T) {
 			}
 			s.barrier(point)
 			body, _ := s.createBody(2, 2)
-			s.cutAt(body)
+			interrupted := s.cutAt(body)
+			if point.tool == "mkfs.btrfs" && interrupted.Step != "filesystem" {
+				t.Fatal("missed filesystem boundary", interrupted)
+			}
 			if point.tool == "cryptsetup" && point.occurrence == 1 && !point.after {
 				s.unchanged(before, device(1), device(2))
+				// The blank disks are eligible again, but the durable receipt
+				// must stop a second erase even with a new paper and approval.
+				counts := s.writes(device(1), device(2))
+				replacement, _ := s.createBody(2, 2)
+				var refused struct{ Error string }
+				s.api(s.owner, "/confirm", replacement, &refused, 409)
+				if refused.Error != "needs_review" {
+					t.Fatal("missing interrupted job conflict", refused.Error)
+				}
+				s.recheck(interrupted, "needs_review")
+				s.noWrites(counts, device(1), device(2))
 			}
 			if point.tool == "btrfs" {
 				s.shell("test ! -f /etc/knurlos/disks.json")
@@ -131,6 +161,14 @@ func TestStorageSetupCut(t *testing.T) {
 			s.Start()
 			if got := s.headerEvidence(); got != snapshot {
 				t.Fatal("setup repeated an irreversible operation after reboot")
+			}
+			if point.tool == "systemctl" {
+				s.openAs("passphrase", diskKey)
+				s.profiles(2, 2)
+				s.recheck(interrupted, "complete")
+				if s.headerHashes() != snapshot {
+					t.Fatal("recheck changed a header")
+				}
 			}
 		})
 	}
@@ -313,8 +351,14 @@ func TestStorageKeyCut(t *testing.T) {
 						r := s.cutAt(body)
 						for i := 1; i <= 2; i++ {
 							had, has := s.keyWorks(old, i), s.keyWorks(next, i)
-							if !s.keyWorks(survivor, i) || !had && !has || r.Member == 0 {
+							if !s.keyWorks(survivor, i) || !had && !has || r.Member != s.member(s.scan(), member).Number {
 								t.Fatalf("member %d lost access or evidence %+v", i, r)
+							}
+							changed := i < member || i == member && after
+							wantOld := tool != "luksKillSlot" || !changed
+							wantNew := tool != "luksAddKey" || changed
+							if had != wantOld || has != wantNew {
+								t.Fatalf("member %d at the wrong key boundary", i)
 							}
 							t.Logf("member %d: old %v, new %v", i, had, has)
 						}
@@ -324,6 +368,10 @@ func TestStorageKeyCut(t *testing.T) {
 							s.openAs("recovery", survivor)
 						}
 						s.checkSample(want)
+						s.recheck(r, "needs_review")
+						if action == "passphrase" && tool == "luksAddKey" && member == 1 && after {
+							s.resumePassphrase(r, next, want)
+						}
 					})
 				}
 			}
@@ -383,6 +431,7 @@ for dev in ["%s","%s"][:%d]:
             off=chunk.find(needle)
             if off!=-1: matches.append(f.tell()-len(chunk)+off)
         assert len(matches)==1
+        with open('/run/fault-extent','a') as log: print(dev,matches[0],file=log)
         f.seek(matches[0])
         f.write(bytes([needle[0]^1]))
         os.fsync(f.fileno())
@@ -393,12 +442,31 @@ systemctl start knurlos-data.target`, first, second, copies, first))
 			r := s.submit(body)
 			if copies == 1 {
 				s.wait(r, "complete")
+				care := s.scan().Summary.Care
+				t.Logf("reported corrected errors %d", care.Repaired)
+				if care.Repaired == 0 || care.File != "complete" {
+					t.Fatal("no verified repair", care)
+				}
+				// Reading the file first can itself repair a bad copy. Check
+				// the exact damaged extent before any filesystem read.
+				s.shell(`sync -f /srv/knurl
+python3 - <<'PY'
+needle=open('/run/needle','rb').read()
+for line in open('/run/fault-extent'):
+    device,offset=line.split()
+    with open(device,'rb',buffering=0) as f:
+        f.seek(int(offset))
+        assert f.read(len(needle))==needle
+PY`)
 				if s.shell("sha256sum /srv/knurl/damage") != sum {
 					t.Fatal("repaired data differs")
 				}
 			} else {
 				if stopped := s.wait(r, "failed", "needs_review"); stopped.Problem == "" {
 					t.Fatal("unreadable extent without warning")
+				}
+				if care := s.scan().Summary.Care; care.State != "failed" || care.Problem != "damage" {
+					t.Fatal("unrecoverable file requires an explicit warning", care)
 				}
 				if _, err := s.Run("sudo sha256sum /srv/knurl/damage"); err == nil {
 					t.Fatal("fault did not damage both copies")
@@ -487,9 +555,10 @@ func TestStorageJobCut(t *testing.T) {
 				s := storageGuest(t, 3)
 				var body fields
 				var reference string
+				var src legacyVolume
 				if op.action == "migrate" {
 					s.barrier(point)
-					_, body = s.migration()
+					src, body = s.migration()
 					reference = s.hash(device(1))
 				} else {
 					s.create(2, 2)
@@ -521,9 +590,16 @@ test "$pid" = "$(systemctl show -P MainPID knurlos-storage)"`)
 				s.restartAt(body, r)
 				if op.action == "migrate" {
 					s.unchanged(reference, device(1))
+					s.checkLegacy(src, false)
+					s.shell("test ! -e /etc/knurlos/disks.json")
 				} else if op.action == "check" || !after {
 					s.openAs("passphrase", diskKey)
 					s.checkSample(reference)
+				} else {
+					// The tool finished before the membership receipt. Do not
+					// trust the old registration to choose the surviving disks.
+					set := map[string][]int{"add": {1, 2, 3}, "replace": {2, 3}, "convert": {1, 2}}
+					s.confirmCopy(reference, set[op.action]...)
 				}
 			})
 		}
@@ -539,4 +615,67 @@ func (s *storageLab) headerEvidence() string {
   awk '{if ($7 || $14) exit 1}' /sys/class/block/$d/stat
 done`)
 	return s.headerHashes()
+}
+
+func (s *storageLab) recheck(previous storageReceipt, phase string) {
+	s.t.Helper()
+	var got storageReceipt
+	s.api(s.owner, "/recheck", fields{"id": previous.ID}, &got, 200)
+	if got.ID != previous.ID || got.Action != previous.Action || got.Phase != phase || got != s.receipt(previous.ID) {
+		s.t.Fatalf("recheck wanted %s on %+v, got %+v", phase, previous, got)
+	}
+	if phase == "needs_review" && (got.Step != previous.Step || got.Member != previous.Member || got.Problem == "") {
+		s.t.Fatalf("lost evidence after recheck %+v", got)
+	}
+	if phase == "complete" && (got.Progress != 100 || got.Problem != "") {
+		s.t.Fatal("unverified completion", got)
+	}
+}
+
+func (s *storageLab) resumePassphrase(interrupted storageReceipt, next, want string) {
+	s.t.Helper()
+	body := fields{"id": interrupted.ID, "revision": s.scan().Revision, "password": password, "secret": diskKey, "next": next, "slide": true}
+	var resumed storageReceipt
+	s.api(s.owner, "/resume", body, &resumed, 202)
+	if resumed.ID != interrupted.ID {
+		s.t.Fatal("resume started another job")
+	}
+	s.wait(resumed, "complete")
+	for _, i := range []int{1, 2} {
+		if !s.keyWorks(next, i) || s.keyWorks(diskKey, i) {
+			s.t.Fatalf("key retirement incomplete on member %d", i)
+		}
+	}
+	s.checkSample(want)
+	check := s.authorize(s.plan(s.request("check", 1, 2)))
+	r := s.finish(check)
+	if r.ID == resumed.ID || r.Action != "check" {
+		s.t.Fatal("subsequent check did not run", r)
+	}
+	s.checkSample(want)
+}
+
+func (s *storageLab) confirmCopy(reference string, members ...int) {
+	s.t.Helper()
+	if len(members) == 0 {
+		s.t.Fatal("missing physical members for comparison")
+	}
+	var devices, names []string
+	for _, n := range members {
+		devices = append(devices, device(n))
+		names = append(names, fmt.Sprintf("/dev/mapper/verified-%d", n))
+	}
+	before := s.writes(devices...)
+	for i, d := range devices {
+		s.pipe(diskKey, fmt.Sprintf("cryptsetup open --readonly --type=luks2 --key-file=- %s verified-%d", d, members[i]))
+	}
+	s.shell("udevadm settle; btrfs device scan " + strings.Join(names, " ") + "; mount -t btrfs -o ro,nologreplay,nodev,noexec,nosuid " + names[0] + " /mnt/fixture")
+	if got := s.shell("cd /mnt/fixture/sample\n" + manifest); got != reference {
+		s.t.Fatal("completed copy differs after interruption")
+	}
+	s.shell("umount /mnt/fixture")
+	for _, n := range members {
+		s.shell(fmt.Sprintf("cryptsetup close verified-%d", n))
+	}
+	s.noWrites(before, devices...)
 }

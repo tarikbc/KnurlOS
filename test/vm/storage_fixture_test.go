@@ -40,7 +40,10 @@ type inventory struct {
 	Disks            []storageDisk
 	Job              *storageReceipt
 	Summary          struct {
-		Care                        struct{ State, Problem string }
+		Care struct {
+			State, Problem, File, Self, Recovery string
+			Repaired                             uint64
+		}
 		Free, Used                  uint64
 		Copies                      int
 		Verified, CanRestore, Paper bool
@@ -51,8 +54,9 @@ type inventory struct {
 type review struct {
 	ID     string
 	Intent struct {
-		Copies       int
-		IDs, Folders []string
+		Action, Source string
+		Copies         int
+		IDs, Folders   []string
 	}
 	Disks   []storageDisk
 	Expires time.Time
@@ -62,9 +66,9 @@ type folders struct {
 		Owner string
 		At    time.Time
 	}
-	Format   string
-	Folders  []struct{ ID, Name string }
-	Warnings []string
+	Format             string
+	Folders            []struct{ ID, Name string }
+	Features, Warnings []string
 }
 type storageLab struct {
 	*VM
@@ -194,13 +198,25 @@ func (s *storageLab) scan() (inv inventory) {
 }
 func (s *storageLab) member(inv inventory, n int) storageDisk {
 	s.t.Helper()
+	var chosen storageDisk
 	for _, d := range inv.Disks {
-		if d.Partition == 0 && strings.HasSuffix(d.Label, serial(n)[5:]) && d.ID != "" {
-			return d
+		if d.Partition != 0 || d.Label != serial(n) && d.Label != serial(n)[5:] {
+			continue
+		}
+		if d.ID == "" || d.Physical == "" || chosen.ID != "" {
+			s.t.Fatalf("ambiguous disk %s in %+v", serial(n), inv.Disks)
+		}
+		chosen = d
+	}
+	if chosen.ID == "" {
+		s.t.Fatalf("missing %s in %+v", serial(n), inv.Disks)
+	}
+	for _, d := range inv.Disks {
+		if d.ID == chosen.ID && (d.Physical != chosen.Physical || d.Partition != 0 || d.Label != chosen.Label) {
+			s.t.Fatal("duplicate disk identity", chosen.ID)
 		}
 	}
-	s.t.Fatalf("missing %s in %+v", serial(n), inv.Disks)
-	return storageDisk{}
+	return chosen
 }
 func (s *storageLab) request(action string, members ...int) fields {
 	s.t.Helper()
@@ -227,8 +243,15 @@ func (s *storageLab) preview(secret string, members ...int) (p folders) {
 func (s *storageLab) plan(req fields) (p review) {
 	s.t.Helper()
 	s.api(s.owner, "/plan", req, &p, 200)
-	if p.ID == "" || p.Expires.IsZero() || !slices.Equal(p.Intent.IDs, req["ids"].([]string)) {
+	source, _ := req["source"].(string)
+	ids := req["ids"].([]string)
+	if p.ID == "" || p.Expires.IsZero() || !slices.Equal(p.Intent.IDs, ids) || len(p.Disks) != len(ids) || p.Intent.Action != req["action"] || p.Intent.Source != source {
 		s.t.Fatal("incomplete or wrong review")
+	}
+	for i, d := range p.Disks {
+		if d.ID != ids[i] || d.ID == source || slices.Contains(ids[:i], d.ID) {
+			s.t.Fatal("wrong or repeated destination")
+		}
 	}
 	return
 }
@@ -665,9 +688,18 @@ func (f faultFixture) guest(t *testing.T) *storageLab {
 	t.Logf("verified private guest in %s", time.Since(start))
 	return s
 }
+
+// Use the exact backup size for registered members. Before registration,
+// sample the first 16 MiB and require zero written sectors since startup.
+// Never include a live Btrfs superblock in a key-header comparison.
 func (s *storageLab) headerHashes() string {
 	s.t.Helper()
 	return s.shell(`for dev in /dev/disk/by-id/ata-QEMU_HARDDISK_GUEST*; do
- head -c 33554432 "$dev" | sha256sum
+ length=16777216
+ if test -s /etc/knurlos/disks.json; then
+   length=$(stat -c %s "/var/lib/knurlos-storage/headers/$(cryptsetup luksUUID "$dev").header")
+   test "$length" -gt 0
+ fi
+ head -c "$length" "$dev" | sha256sum
 done`)
 }
