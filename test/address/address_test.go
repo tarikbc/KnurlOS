@@ -766,7 +766,9 @@ func TestBrokenCertificateWhileIssuerIsDown(t *testing.T) {
 // An issuer can return a certificate URL before the chain is readable.
 // Download the same certificate again instead of placing a second order.
 func TestDelayedCertificateDownload(t *testing.T) {
-	t.Parallel()
+	// This test counts HTTP attempts. Keep Pebble's random nonce rejection
+	// from adding a retry unrelated to the simulated download failure.
+	t.Setenv("PEBBLE_WFE_NONCEREJECT", "0")
 	for _, failures := range []int32{1, 100} {
 		t.Run(fmt.Sprint(failures), func(t *testing.T) {
 			var gets, finalized atomic.Int32
