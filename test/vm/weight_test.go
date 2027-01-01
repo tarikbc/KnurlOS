@@ -144,7 +144,7 @@ func TestWeightOpen(t *testing.T) {
 		return looks
 	}
 	ask(30 * time.Second)
-	saved := func() string { return v.must("sudo stat -c '%n %s %y' /var/lib/knurlos/panel.db*") }
+	saved := func() string { return v.must(`sudo sh -c "stat -c '%n %s %y' /var/lib/knurlos/panel.db*"`) }
 	before := saved()
 	used, begin := v.processor(), time.Now()
 	looks := ask(measure)

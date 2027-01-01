@@ -121,7 +121,9 @@ func (v *VM) Start() {
 		program, "-machine", machine, "-accel", speed, "-cpu", processor, "-smp", "2", "-m", "2G",
 		"-display", "none", "-serial", "file:" + v.file("console.log"),
 		"-qmp", "unix:" + v.file("qmp.sock") + ",server=on,wait=off",
-		"-drive", "if=virtio,format=qcow2,file=" + v.file("disk.qcow2"),
+		// The firmware of a PC tries an empty SATA disk first, and stops there.
+		"-drive", "if=none,id=system,format=qcow2,file=" + v.file("disk.qcow2"),
+		"-device", "virtio-blk-pci,drive=system,bootindex=0",
 		"-drive", "if=virtio,format=raw,readonly=on,file.driver=vvfat,file.label=cidata,file.dir=" + v.file("cidata"),
 		"-device", "ich9-ahci,id=sata",
 		"-netdev", "user,id=cable,restrict=on" + forwards, "-device", "virtio-net-pci,netdev=cable,romfile=",
