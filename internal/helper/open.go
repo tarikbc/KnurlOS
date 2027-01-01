@@ -27,6 +27,7 @@ func AskOpen(ctx context.Context, socket, revision string, secret []byte, degrad
 	if err != nil {
 		return op, err
 	}
+	r.Header.Set("X-Owner", strconv.FormatInt(unlock.Owner(ctx), 10))
 	r.Header.Set("X-Revision", revision)
 	r.Header.Set("X-Degraded", strconv.FormatBool(degraded))
 	res, err := c.Do(r)
@@ -52,16 +53,22 @@ func openRequest(w http.ResponseWriter, r *http.Request, root bool) {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
 	defer clear(data)
 	rev := r.Header.Get("X-Revision")
-	if err != nil || len(rev) != 64 || len(data) == 0 {
+	if err != nil || len(rev) != 64 {
 		w.WriteHeader(400)
 		return
 	}
+	id, err := strconv.ParseInt(r.Header.Get("X-Owner"), 10, 64)
+	if err != nil || id <= 0 {
+		w.WriteHeader(400)
+		return
+	}
+	ctx := unlock.WithOwner(r.Context(), id)
 	degraded := r.Header.Get("X-Degraded") == "true"
 	var op unlock.Progress
 	if root {
-		op, err = unlock.Open(r.Context(), rev, data, degraded)
+		op, err = unlock.Open(ctx, rev, data, degraded)
 	} else {
-		op, err = AskOpen(r.Context(), openSocket, rev, data, degraded)
+		op, err = AskOpen(ctx, openSocket, rev, data, degraded)
 	}
 	if errors.Is(err, unlock.ErrStale) {
 		w.WriteHeader(409)

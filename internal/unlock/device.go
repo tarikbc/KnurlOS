@@ -132,7 +132,7 @@ func mount(ctx context.Context, p Plan, ro bool) string {
 		return "hardware"
 	}
 	fresh, err := Discover(ctx, "/")
-	if err != nil || fresh.proof != p.proof || fresh.Mounted || fresh.Missing != p.Missing {
+	if err != nil || fresh.proof != p.proof || fresh.Mounted != p.Mounted || fresh.Missing != p.Missing {
 		return "stale"
 	}
 	for i, m := range fresh.Members {
@@ -143,6 +143,12 @@ func mount(ctx context.Context, p Plan, ro bool) string {
 		if m.State != "open" || old.Device != m.Volume.Device || old.Number != m.Volume.Number {
 			return "stale"
 		}
+	}
+	if fresh.Mounted {
+		if ro || fresh.State != "open" || fresh.ReadOnly {
+			return "stale"
+		}
+		return startTarget(ctx, fresh)
 	}
 	// Do not hide an existing mount or a directory with old files.
 	if target, err := filepath.EvalSymlinks("/srv"); err != nil || target != "/srv" {
@@ -184,9 +190,13 @@ func mount(ctx context.Context, p Plan, ro bool) string {
 	if current.State != "open" {
 		return "mount_failed"
 	}
+	return startTarget(ctx, current)
+}
+
+func startTarget(ctx context.Context, current Plan) string {
 	proof := ""
 	if current.mirror {
-		proof = p.proof
+		proof = current.proof
 	}
 	if file.Save(proofPath, []byte(proof)) != nil {
 		return "hardware"
@@ -194,7 +204,7 @@ func mount(ctx context.Context, p Plan, ro bool) string {
 	if err := exec.CommandContext(ctx, "systemctl", "start", Target).Run(); err != nil {
 		return "service_failed"
 	}
-	for _, unit := range p.Units {
+	for _, unit := range current.Units {
 		if err := exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", unit).Run(); err != nil {
 			return "service_failed"
 		}
